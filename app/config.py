@@ -12,7 +12,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_name: str = "UniMapper"
-    host: str = "0.0.0.0"
+    # Local-first default. Set HOST=0.0.0.0 only when you intend to expose it
+    # on your LAN, and put HTTPS + authentication in front of it.
+    host: str = "127.0.0.1"
     port: int = 8000
     data_dir: Path = Path("./data")
 
@@ -20,15 +22,20 @@ class Settings(BaseSettings):
     auth_mode: str = "demo"
     controller_url: str = ""
     unifi_site: str = "default"
-    allow_insecure_tls: bool = True
+    # UniFi consoles normally use a self-signed certificate. Explicit opt-in
+    # keeps a misconfigured deployment from silently disabling TLS checks.
+    allow_insecure_tls: bool = False
 
     unifi_api_key: str = ""
     unifi_username: str = ""
     unifi_password: str = ""
     unifi_totp_secret: str = ""
 
-    drawio_url: str = "https://embed.diagrams.net"
-    drawio_embed: bool = True
+    # Download + SVG preview is the safe default: no topology leaves the host.
+    # Set DRAWIO_EMBED=true with a local (or explicitly trusted) editor to edit
+    # in place. Docker Compose enables the bundled local draw.io container.
+    drawio_url: str = "http://localhost:8080"
+    drawio_embed: bool = False
 
     secret_key: str = ""
     snapshot_ttl: int = 45

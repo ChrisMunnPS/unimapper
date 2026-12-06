@@ -8,35 +8,69 @@ from app import panels
 from app.models import Edge, Graph, Node
 
 
-def emit_svg(graph: Graph, padding: float = 24) -> str:
+def _palette(theme: str) -> dict:
+    dark = theme == "dark"
+    return {
+        "bg": "#0b1220" if dark else "#ffffff",
+        "edge": {
+            "copper": "#94a3b8" if dark else "#475569",
+            "fiber": "#c4b5fd" if dark else "#8b5cf6",
+            "wireless": "#38bdf8" if dark else "#0ea5e9",
+            "lldp": "#64748b" if dark else "#94a3b8",
+            "client": "#64748b" if dark else "#64748b",
+        },
+        "edge_label": "#cbd5e1" if dark else "#334155",
+        "edge_halo": "#0b1220" if dark else "#ffffff",
+        "nodes": {
+            "switch": (("#1e293b", "#475569", "") if dark else ("#111827", "#0f172a", "")),
+            "gateway": (("#1d4ed8", "#60a5fa", "") if dark else ("#0b5fff", "#0842b8", "")),
+            "ap": (("#334155", "#94a3b8", "") if dark else ("#e2e8f0", "#475569", "")),
+            "pdu": (("#1e293b", "#475569", "") if dark else ("#111827", "#0f172a", "")),
+            "nvr": (("#1e293b", "#475569", "") if dark else ("#1e293b", "#0f172a", "")),
+            "client": (("#1e293b", "#475569", "") if dark else ("#f8fafc", "#94a3b8", "")),
+            "unmanaged": (
+                ("#1e293b", "#475569", ' stroke-dasharray="5 4"')
+                if dark
+                else ("#f8fafc", "#94a3b8", ' stroke-dasharray="5 4"')
+            ),
+            "internet": (("#1e1b4b", "#818cf8", "") if dark else ("#eef2ff", "#6366f1", "")),
+            "other": (("#1e293b", "#475569", "") if dark else ("#f1f5f9", "#94a3b8", "")),
+        },
+        "label": "#e2e8f0" if dark else "#0f172a",
+        "sublabel": "#94a3b8" if dark else "#475569",
+        "inside_label": "#e5e7eb",
+        "inside_sub": "#cbd5e1",
+        "gateway_label": "#ffffff",
+        "gateway_sub": "#dbeafe",
+        "accent": "#60a5fa" if dark else "#0b5fff",
+        "wan_stroke": "#7dd3fc" if dark else "#075985",
+    }
+
+
+def emit_svg(graph: Graph, padding: float = 24, theme: str = "light") -> str:
+    palette = _palette(theme)
     width = max(480, (graph.width or 480) + padding)
     height = max(320, (graph.height or 320) + padding)
     out: list[str] = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0f}" height="{height:.0f}" '
         f'viewBox="0 0 {width:.0f} {height:.0f}" font-family="system-ui,Segoe UI,Roboto,sans-serif">',
-        '<rect width="100%" height="100%" fill="#ffffff"/>',
+        f'<rect width="100%" height="100%" fill="{palette['bg']}"/>',
         "<defs><marker id=\"arrow\" markerWidth=\"8\" markerHeight=\"8\" refX=\"6\" refY=\"4\" orient=\"auto\">"
-        '<path d="M0,0 L8,4 L0,8 z" fill="#64748b"/></marker></defs>',
+        f'<path d="M0,0 L8,4 L0,8 z" fill="{palette['edge']['copper']}"/></marker></defs>',
     ]
     nodes = {n.id: n for n in graph.nodes}
     for edge in graph.edges:
         source, target = nodes.get(edge.source), nodes.get(edge.target)
         if source and target:
-            out.append(_edge_svg(source, target, edge))
+            out.append(_edge_svg(source, target, edge, palette))
     for node in graph.nodes:
-        out.append(_node_svg(node))
+        out.append(_node_svg(node, palette))
     out.append("</svg>")
     return "".join(out)
 
 
-def _edge_svg(source: Node, target: Node, edge: Edge) -> str:
-    colour = {
-        "copper": "#475569",
-        "fiber": "#8b5cf6",
-        "wireless": "#0ea5e9",
-        "lldp": "#94a3b8",
-        "client": "#64748b",
-    }.get(edge.kind, "#475569")
+def _edge_svg(source: Node, target: Node, edge: Edge, palette: dict) -> str:
+    colour = palette["edge"].get(edge.kind, palette["edge"]["copper"])
     dash = ' stroke-dasharray="6 5"' if edge.kind in ("wireless", "lldp") else ""
     if edge.kind == "lldp":
         dash = ' stroke-dasharray="2 4"'
@@ -70,8 +104,8 @@ def _edge_svg(source: Node, target: Node, edge: Edge) -> str:
         mx = (source.x + target.x) / 2 + (source.width + target.width) / 4
         my = (source.y + target.y) / 2 + (source.height + target.height) / 4 - 4
         label = (
-            f'<text x="{mx:.1f}" y="{my:.1f}" font-size="9" fill="#334155" text-anchor="middle" '
-            f'paint-order="stroke" stroke="#ffffff" stroke-width="3">{html.escape(edge.label)}</text>'
+            f'<text x="{mx:.1f}" y="{my:.1f}" font-size="9" fill="{palette['edge_label']}" text-anchor="middle" '
+            f'paint-order="stroke" stroke="{palette['edge_halo']}" stroke-width="3">{html.escape(edge.label)}</text>'
         )
     return f'<path d="{path}" fill="none" stroke="{colour}" stroke-width="2"{dash}/>{label}'
 
@@ -80,32 +114,16 @@ def _fraction(node: Node, idx: int | None) -> float:
     return panels.port_fraction(node.kind, node.width, len(node.ports), idx)
 
 
-def _node_svg(node: Node) -> str:
+def _node_svg(node: Node, palette: dict) -> str:
     x, y, w, h = node.x, node.y, node.width, node.height
-    fill, stroke, dash = "#f1f5f9", "#94a3b8", ""
-    if node.kind == "switch":
-        fill, stroke = "#111827", "#0f172a"
-    elif node.kind == "gateway":
-        fill, stroke = "#0b5fff", "#0842b8"
-    elif node.kind == "ap":
-        fill, stroke = "#e2e8f0", "#475569"
-    elif node.kind == "pdu":
-        fill, stroke = "#111827", "#0f172a"
-    elif node.kind == "nvr":
-        fill, stroke = "#1e293b", "#0f172a"
-    elif node.kind == "client":
-        fill, stroke = "#f8fafc", "#94a3b8"
-    elif node.kind == "unmanaged":
-        fill, stroke, dash = "#f8fafc", "#94a3b8", ' stroke-dasharray="5 4"'
-    elif node.kind == "internet":
-        fill, stroke = "#eef2ff", "#6366f1"
+    fill, stroke, dash = palette["nodes"].get(node.kind, palette["nodes"]["other"])
 
     parts: list[str] = []
     if node.kind == "ap":
         parts.append(
             f'<circle cx="{x + w / 2:.1f}" cy="{y + h / 2:.1f}" r="{w / 2:.1f}" '
             f'fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>'
-            f'<circle cx="{x + w / 2:.1f}" cy="{y + h / 2:.1f}" r="8" fill="#0b5fff"/>'
+            f'<circle cx="{x + w / 2:.1f}" cy="{y + h / 2:.1f}" r="8" fill="{palette['accent']}"/>'
         )
     elif node.kind == "internet":
         parts.append(
@@ -123,7 +141,7 @@ def _node_svg(node: Node) -> str:
         parts.append(
             f'<rect x="{x + panels.GATEWAY_WAN_X:.1f}" y="{y + 10:.1f}" '
             f'width="{panels.GATEWAY_WAN_WIDTH:.1f}" height="{panels.GATEWAY_WAN_HEIGHT:.1f}" '
-            f'fill="#38bdf8" stroke="#075985"/>'
+            f'fill="#38bdf8" stroke="{palette['wan_stroke']}"/>'
         )
         for idx, port in enumerate(node.ports[: panels.GATEWAY_LAN_PORTS], start=1):
             parts.append(_port_rect(node, idx, port.up, port.media, port.poe))
@@ -145,13 +163,13 @@ def _node_svg(node: Node) -> str:
 
     inside = node.kind in ("switch", "gateway", "pdu", "nvr")
     card = node.kind in ("client", "unmanaged")
-    label_fill, sub_fill, size = "#0f172a", "#475569", 11
+    label_fill, sub_fill, size = palette["label"], palette["sublabel"], 11
     if node.kind == "internet":
         label_y = y + h / 2 + 4
     elif inside:
         label_y = y + 13
-        label_fill = "#ffffff" if node.kind == "gateway" else "#e5e7eb"
-        sub_fill = "#dbeafe" if node.kind == "gateway" else "#cbd5e1"
+        label_fill = palette["gateway_label"] if node.kind == "gateway" else palette["inside_label"]
+        sub_fill = palette["gateway_sub"] if node.kind == "gateway" else palette["inside_sub"]
     elif card:
         label_y = y + h / 2 - (2 if node.sublabel else -1)
         size = 10 if node.kind == "unmanaged" else 9

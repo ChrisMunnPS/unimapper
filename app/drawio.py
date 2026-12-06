@@ -11,7 +11,7 @@ import html
 import xml.etree.ElementTree as ET
 from typing import Iterable
 
-from app import panels
+from app import __version__, panels
 from app.graph import INTERNET_ID
 from app.models import Edge, Graph, Node
 
@@ -26,7 +26,7 @@ def emit_drawio(graph: Graph, diagram_name: str | None = None) -> str:
         "mxfile",
         {
             "host": "app.diagrams.net",
-            "agent": "UniMapper/0.1",
+            "agent": f"UniMapper/{__version__}",
             "version": DRAWIO_VERSION,
             "type": "device",
         },

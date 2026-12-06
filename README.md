@@ -2,11 +2,12 @@
 
 Automatic, editable [draw.io](https://www.drawio.com/) diagrams from a Ubiquiti UniFi Network controller.
 
-UniMapper pulls devices, uplinks, port tables, PoE state, LLDP neighbours and clients, lays the topology out automatically, and emits a native `.drawio` file. It can also embed the draw.io editor in the page — either **app.diagrams.net** or a **self-hosted** `jgraph/drawio` instance.
+UniMapper pulls devices, uplinks, port tables, PoE state, LLDP neighbours and clients, lays the topology out automatically, and emits a native `.drawio` file. It can also embed the draw.io editor in the page - either **app.diagrams.net** or a **self-hosted** `jgraph/drawio` instance.
 
-The app ships with a demo site, so it runs before you connect anything.
+The app ships with a demo site, so it runs before you connect anything. It has a light/dark UI that follows the operating system until you choose a theme, then remembers your choice.
 
 ![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
+![version](https://img.shields.io/badge/version-0.2.0-16a34a)
 
 ## Quick start (demo)
 
@@ -20,6 +21,8 @@ uvicorn app.main:app --reload
 
 Open <http://127.0.0.1:8000>. No controller is required in demo mode.
 
+The Python app binds to `127.0.0.1` by default. Set `HOST=0.0.0.0` only when you intend to expose it, preferably behind HTTPS and an authenticating reverse proxy.
+
 Or with Docker (app + local draw.io):
 
 ```powershell
@@ -29,6 +32,10 @@ docker compose up --build
 - UniMapper: <http://localhost:8000>
 - draw.io: <http://localhost:8080>
 
+Compose maps both ports to loopback. Change the `ports:` entries if you need LAN access.
+
+The Python app defaults to **download + SVG preview**, so no topology leaves the host. Compose starts the bundled draw.io container and enables the embedded editor. To use the cloud editor, set `DRAWIO_URL=https://embed.diagrams.net` and `DRAWIO_EMBED=true` only if you accept that the diagram is sent to diagrams.net.
+
 ## Connecting a controller
 
 Copy `.env.example` to `.env` and pick an auth mode.
@@ -37,7 +44,7 @@ Copy `.env.example` to `.env` and pick an auth mode.
 |---|---|---|---|
 | `demo` | Trying it out | none | sample data |
 | `local` | Most installs | local user/password, optional TOTP | full: ports, uplinks, LLDP, PoE |
-| `apikey` | Automation / no 2FA | `X-API-KEY` | inventory; link data depends on firmware |
+| `apikey` | Automation / no 2FA | `X-API-KEY` | full when the firmware accepts keys on the legacy API; inventory otherwise |
 
 **`local`** uses the private Network web API. That is the only place that reliably exposes `port_table`, `uplink`, `lldp_table` and PoE. A dedicated **read-only local admin** is recommended.
 
@@ -45,18 +52,19 @@ Copy `.env.example` to `.env` and pick an auth mode.
 AUTH_MODE=local
 CONTROLLER_URL=https://192.168.1.1
 UNIFI_SITE=default
-ALLOW_INSECURE_TLS=true
+ALLOW_INSECURE_TLS=true   # only for a self-signed console certificate
 UNIFI_USERNAME=unimapper
 UNIFI_PASSWORD=...
 ```
 
 If the account has 2FA enabled, the UI asks for a code and keeps the resulting session cookie (encrypted at rest). For unattended refresh you can set `UNIFI_TOTP_SECRET`; treat that as a shared secret and prefer Docker secrets in production.
 
-**`apikey`** uses the official integration API (`/proxy/network/integration/v1`). Create a key under **Network → Settings → Control Plane → Integrations**. Some firmware versions do not return uplink/port data through this API; UniMapper shows a warning and you should switch to `local` for full topology.
+**`apikey`** creates a key under **Network → Settings → Control Plane → Integrations**. UniMapper first tries the private `/proxy/network/api/...` endpoints with `X-API-KEY`; on firmware that accepts the key there, you get the same port/uplink/LLDP/PoE detail as `local` without storing a password. If the key is rejected, it falls back to the official integration API, which may be inventory-only, and shows a warning.
 
 ```env
 AUTH_MODE=apikey
 CONTROLLER_URL=https://192.168.1.1
+ALLOW_INSECURE_TLS=true   # only for a self-signed console certificate
 UNIFI_API_KEY=...
 ```
 
@@ -64,18 +72,20 @@ UNIFI_API_KEY=...
 
 | Variable | Default | Notes |
 |---|---|---|
+| `HOST` | `127.0.0.1` | bind address; `0.0.0.0` only behind HTTPS/auth |
+| `PORT` | `8000` | listen port |
 | `AUTH_MODE` | `demo` | `demo`, `local`, `apikey` |
 | `CONTROLLER_URL` | — | `https://host` (scheme optional) |
 | `UNIFI_SITE` | `default` | site name, description or id |
-| `ALLOW_INSECURE_TLS` | `true` | allow self-signed console certs |
+| `ALLOW_INSECURE_TLS` | `false` | explicitly allow self-signed console certs |
 | `UNIFI_API_KEY` | — | apikey mode |
 | `UNIFI_USERNAME` / `UNIFI_PASSWORD` | — | local mode; enables silent re-login |
 | `UNIFI_TOTP_SECRET` | — | optional base32 secret for unattended TOTP |
-| `DRAWIO_URL` | `https://embed.diagrams.net` | must be reachable **from the browser** |
-| `DRAWIO_EMBED` | `true` | set `false` for download-only + SVG preview |
+| `DRAWIO_URL` | `http://localhost:8080` | must be reachable **from the browser** |
+| `DRAWIO_EMBED` | `false` | opt in to the editor; Docker Compose enables the local container |
 | `DATA_DIR` | `./data` | SQLite session store and generated key |
 | `SNAPSHOT_TTL` | `45` | seconds to cache controller inventory |
-| `SECRET_KEY` | — | optional Fernet key for the session store |
+| `SECRET_KEY` | — | optional high-entropy secret for the session store |
 
 ## Using it
 
@@ -85,6 +95,7 @@ UNIFI_API_KEY=...
 - **Hide offline** — removes offline devices/clients.
 - **LLDP neighbours** — dashed unmanaged nodes for non-UniFi gear.
 - **Focus** — keeps the path from the gateway to a device/client plus everything below it. Great for tracing one run.
+- **Theme** — the sun/moon button switches light/dark; the first visit follows the OS preference and the choice is stored in `localStorage`.
 
 Buttons:
 
@@ -92,7 +103,7 @@ Buttons:
 - **Export PNG from draw.io** — asks the embedded editor to export `xmlpng`.
 - **Refresh inventory** — bypasses the snapshot cache.
 
-When `DRAWIO_EMBED=false`, the page shows a server-rendered SVG preview instead of the editor.
+With `DRAWIO_EMBED=false` (the code default) the page shows a server-rendered SVG preview instead of the editor. Turn the embed on only for a local draw.io container or a cloud editor you trust with the topology.
 
 ### Embedding notes
 
@@ -109,7 +120,31 @@ When `DRAWIO_EMBED=false`, the page shows a server-rendered SVG preview instead 
 - Clients as small cards attached to their switch port or AP.
 - Device tooltips with model, firmware, MAC, tags and online state.
 
-All shapes are native draw.io primitives (no external images or stencil libraries), so files are self-contained and editable.
+All shapes are native draw.io primitives (no external images or stencil libraries), so files are self-contained and editable. Wide client/device branches wrap into rows (1800 px by default), so a 40-client site stays a readable block instead of an 8,000 px strip.
+
+## Security
+
+UniMapper is designed as a **local-first** tool. It can read network inventory and, in `local` mode, holds a controller session.
+
+- Binds to `127.0.0.1` by default; Docker ports are loopback-only.
+- The embedded editor is **off** by default; the safe path is a local `.drawio` download or the server-rendered SVG. Enabling `https://embed.diagrams.net` sends topology to a third party.
+- TLS verification is on by default. `ALLOW_INSECURE_TLS=true` is an explicit opt-in for self-signed UniFi console certificates.
+- Credentials live in environment variables or `.env` (ignored by git and Docker build context); they are never written to the repository.
+- Controller sessions are encrypted at rest with Fernet in SQLite. Use a high-entropy `SECRET_KEY` or protect `DATA_DIR/secret.key`.
+- Sign-in endpoints are rate-limited per client (8 failures / 5 minutes).
+- Responses include a strict CSP, `nosniff`, `frame-ancestors 'self'`, no-referrer and a minimal permissions policy.
+- API responses are `Cache-Control: no-store`.
+- The app does not set its own session cookie; the UniFi controller cookie is stored server-side, encrypted.
+
+Before exposing it beyond your machine: terminate HTTPS, add an authenticating reverse proxy, keep `DATA_DIR` owner-only, and do not run in `demo` mode as a public service. See [SECURITY.md](SECURITY.md) for the threat model and reporting process.
+
+## Versioning
+
+UniMapper follows [Semantic Versioning](https://semver.org/) and [Keep a Changelog](https://keepachangelog.com/). The source of truth is `app/__init__.py`; it feeds the FastAPI metadata, `/api/health`, the UI badge and the draw.io `agent` attribute.
+
+- Release notes: [CHANGELOG.md](CHANGELOG.md)
+- Tag releases on `main` (`vMAJOR.MINOR.PATCH`).
+- Add a changelog entry before tagging; never rewrite a published tag.
 
 ## Project layout
 
@@ -127,7 +162,7 @@ app/
   preview.py         server-rendered SVG preview
   panels.py          shared panel geometry
   templates/         UI shell
-  static/            CSS + embed handshake JS
+  static/            CSS, theme bootstrap, embed handshake JS
 tests/
 ```
 
@@ -144,7 +179,7 @@ tests/
 | `GET /api/preview.svg` | server-rendered preview |
 | `GET /api/health` | liveness |
 
-Diagram query parameters: `clients=all|wired|none`, `labels=ports|speeds|none`, `hide_offline`, `unmanaged`, `max_clients`, `vlan`, `focus`, `refresh`.
+Diagram query parameters: `clients=all|wired|none`, `labels=ports|speeds|none`, `hide_offline`, `unmanaged`, `max_clients`, `vlan`, `focus`, `refresh`, `theme=light|dark` (preview only).
 
 ## Tests
 

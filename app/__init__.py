@@ -1,3 +1,3 @@
 """UniMapper - automatic UniFi topology diagrams for draw.io."""
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

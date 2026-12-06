@@ -3,8 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#eef2f7">
   <title>UniMapper · UniFi topology for draw.io</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
@@ -19,11 +22,20 @@
       </svg>
       <div class="brand-text">
         <h1>UniMapper</h1>
-        <p>UniFi topology → draw.io</p>
+        <p>UniFi topology → draw.io <span id="versionValue" class="version"></span></p>
       </div>
     </div>
     <div class="topbar-right">
       <span id="statusPill" class="pill">Connecting…</span>
+      <button id="themeToggle" class="icon-btn" type="button" aria-label="Switch to dark theme" aria-pressed="false" title="Switch to dark theme">
+        <svg class="theme-icon icon-moon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M20.4 14.2A8.5 8.5 0 0 1 9.8 3.6 8.5 8.5 0 1 0 20.4 14.2Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+        </svg>
+        <svg class="theme-icon icon-sun" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M12 2v2.2M12 19.8V22M2 12h2.2M19.8 12H22M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M19.1 4.9l-1.6 1.6M6.5 17.5l-1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+      </button>
       <button id="refreshBtn" class="btn ghost" type="button">Refresh inventory</button>
     </div>
   </header>
@@ -143,7 +155,7 @@
     </form>
   </dialog>
 
-  <script id="config" type="application/json">{{ config | tojson }}</script>
+  <script id="config" type="application/json" nonce="{{ nonce }}">{{ config | tojson }}</script>
   <script src="/static/app.js"></script>
 </body>
 </html>

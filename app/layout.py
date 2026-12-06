@@ -14,7 +14,13 @@ from app import catalog
 from app.models import Graph, Node
 
 
-def layout_graph(graph: Graph, h_gap: float = 56, v_gap: float = 96, margin: float = 48) -> Graph:
+def layout_graph(
+    graph: Graph,
+    h_gap: float = 56,
+    v_gap: float = 96,
+    margin: float = 48,
+    max_width: float = 1800,
+) -> Graph:
     nodes: dict[str, Node] = {n.id: n for n in graph.nodes}
     if not nodes:
         graph.width = graph.height = 0
@@ -79,45 +85,76 @@ def layout_graph(graph: Graph, h_gap: float = 56, v_gap: float = 96, margin: flo
         if node.id not in depth:
             bfs(node.id)
 
-    # Vertical band per layer, sized by the tallest node in it.
-    layer_height: dict[int, float] = defaultdict(float)
-    for node in graph.nodes:
-        d = depth[node.id]
-        layer_height[d] = max(layer_height[d], node.height)
-    layer_y: dict[int, float] = {}
-    cursor_y = margin
-    for d in sorted(layer_height):
-        layer_y[d] = cursor_y
-        cursor_y += layer_height[d] + v_gap
+    # Bottom-up block layout. A node's children are packed into rows no wider
+    # than max_width, so a switch with 40 clients becomes a compact grid rather
+    # than an 8,000 px strip. Rows are centred under the parent.
+    block_w: dict[str, float] = {}
+    block_h: dict[str, float] = {}
+    rows: dict[str, list[list[str]]] = {}
 
-    subtree: dict[str, float] = {}
+    def pack(kids: list[str]) -> list[list[str]]:
+        packed: list[list[str]] = []
+        row: list[str] = []
+        row_width = 0.0
+        for kid in kids:
+            width = block_w[kid]
+            extra = width if not row else width + h_gap
+            if row and row_width + extra > max_width:
+                packed.append(row)
+                row = [kid]
+                row_width = width
+            else:
+                row.append(kid)
+                row_width += extra
+        if row:
+            packed.append(row)
+        return packed
 
-    def measure(node_id: str) -> float:
-        kids = children.get(node_id, [])
-        own = nodes[node_id].width
-        if not kids:
-            width = own
-        else:
-            width = sum(measure(k) for k in kids) + h_gap * (len(kids) - 1)
-            width = max(width, own)
-        subtree[node_id] = width
-        return width
-
-    def place(node_id: str, left: float) -> None:
-        width = subtree[node_id]
+    def measure(node_id: str) -> tuple[float, float]:
         node = nodes[node_id]
+        kids = children.get(node_id, [])
+        if not kids:
+            block_w[node_id] = node.width
+            block_h[node_id] = node.height
+            return block_w[node_id], block_h[node_id]
+
+        for kid in kids:
+            measure(kid)
+        packed = pack(kids)
+        rows[node_id] = packed
+        row_widths = [
+            sum(block_w[k] for k in row) + h_gap * (len(row) - 1)
+            for row in packed
+        ]
+        row_heights = [max(block_h[k] for k in row) for row in packed]
+        width = max([node.width, *row_widths])
+        height = node.height + v_gap + sum(row_heights) + v_gap * (len(packed) - 1)
+        block_w[node_id] = width
+        block_h[node_id] = height
+        return width, height
+
+    def place(node_id: str, left: float, top: float) -> None:
+        node = nodes[node_id]
+        width = block_w[node_id]
         node.x = left + width / 2 - node.width / 2
-        node.y = layer_y[depth[node_id]]
-        cursor = left
-        for kid in children.get(node_id, []):
-            place(kid, cursor)
-            cursor += subtree[kid] + h_gap
+        node.y = top
+        packed = rows.get(node_id)
+        if not packed:
+            return
+        child_top = top + node.height + v_gap
+        for row in packed:
+            row_width = sum(block_w[k] for k in row) + h_gap * (len(row) - 1)
+            cursor = left + (width - row_width) / 2
+            for kid in row:
+                place(kid, cursor, child_top)
+                cursor += block_w[kid] + h_gap
+            child_top += max(block_h[k] for k in row) + v_gap
 
     cursor_x = margin
     for root in component_roots:
         measure(root)
-        place(root, cursor_x)
-        cursor_x += subtree[root] + h_gap * 2
+        place(root, cursor_x, margin)
+        cursor_x += block_w[root] + h_gap * 2
 
     max_x = max(n.right for n in graph.nodes)
     max_y = max(n.bottom for n in graph.nodes)

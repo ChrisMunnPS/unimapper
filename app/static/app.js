@@ -5,6 +5,7 @@
   const cfg = JSON.parse(document.getElementById("config").textContent);
   const drawioOrigin = new URL(cfg.drawioUrl, window.location.href).origin;
   const $ = (id) => document.getElementById(id);
+  const currentTheme = () => (window.UniMapperTheme ? window.UniMapperTheme.current() : "light");
 
   let lastXml = null;
   let drawioReady = false;
@@ -74,6 +75,7 @@
     $("drawio").classList.add("hidden");
     $("fallback").classList.remove("hidden");
     const imgParams = new URLSearchParams(params);
+    imgParams.set("theme", currentTheme());
     imgParams.set("_", String(Date.now()));
     $("previewImg").src = `/api/preview.svg?${imgParams.toString()}`;
   }
@@ -157,6 +159,37 @@
     frame.contentWindow.postMessage(JSON.stringify(message), drawioOrigin);
   }
 
+  function drawioSrc() {
+    const url = new URL(cfg.drawioUrl, window.location.href);
+    url.searchParams.set("embed", "1");
+    url.searchParams.set("proto", "json");
+    url.searchParams.set("spin", "1");
+    url.searchParams.set("noSaveBtn", "1");
+    url.searchParams.set("noExitBtn", "1");
+    url.searchParams.set("saveAndExit", "0");
+    url.searchParams.set("libraries", "1");
+    url.searchParams.set("noLang", "1");
+    if (currentTheme() === "dark") url.searchParams.set("dark", "1");
+    else url.searchParams.delete("dark");
+    return url.toString();
+  }
+
+  function startEmbedTimer() {
+    if (embedTimer) clearTimeout(embedTimer);
+    // If the editor never completes its handshake (blocked iframe, mixed
+    // content, offline host), fall back to the server-rendered preview.
+    embedTimer = setTimeout(() => {
+      if (!drawioReady) showFallback(lastParams);
+    }, 9000);
+  }
+
+  function reloadDrawio() {
+    if (!cfg.embed) return;
+    drawioReady = false;
+    $("drawio").src = drawioSrc();
+    startEmbedTimer();
+  }
+
   function initDrawio() {
     if (!cfg.embed) {
       $("exportPngBtn").disabled = true;
@@ -191,17 +224,8 @@
       }
     });
 
-    // If the editor never completes its handshake (blocked iframe, mixed
-    // content, offline host), fall back to the server-rendered preview.
-    embedTimer = setTimeout(() => {
-      if (!drawioReady) showFallback(lastParams);
-    }, 9000);
-
-    const separator = cfg.drawioUrl.includes("?") ? "&" : "?";
-    $("drawio").src =
-      cfg.drawioUrl +
-      separator +
-      "embed=1&proto=json&spin=1&noSaveBtn=1&noExitBtn=1&saveAndExit=0&libraries=1&noLang=1";
+    $("drawio").src = drawioSrc();
+    startEmbedTimer();
   }
 
   function downloadDataUri(dataUri, filename) {
@@ -281,7 +305,16 @@
   }
 
   function init() {
+    $("versionValue").textContent = cfg.version ? `v${cfg.version}` : "";
     initDrawio();
+    window.addEventListener("unimapper:theme", () => {
+      const fallbackVisible = !$("fallback").classList.contains("hidden");
+      if (fallbackVisible) {
+        if (lastParams.toString()) showFallback(lastParams);
+        return;
+      }
+      if (cfg.embed) reloadDrawio();
+    });
     $("generateBtn").addEventListener("click", () => loadDiagram(false));
     $("refreshBtn").addEventListener("click", async () => {
       await refreshStatus();

@@ -68,6 +68,16 @@ class LayoutTests(unittest.TestCase):
             source, target = by_id[edge.source], by_id[edge.target]
             self.assertLess(source.y, target.y, f"{edge.id} is not top-down")
 
+    def test_wide_branches_wrap_into_rows(self):
+        wide = build()
+        narrow = build_graph(demo_snapshot(), Filters(clients="all"))
+        layout_graph(narrow, max_width=700)
+        self.assertLess(narrow.width, wide.width)
+        self.assertGreater(narrow.height, wide.height)
+        for node in narrow.nodes:
+            self.assertIsNotNone(node.x)
+            self.assertIsNotNone(node.y)
+
 
 class DrawioTests(unittest.TestCase):
     def test_document_is_valid_and_edges_resolve(self):
@@ -128,6 +138,14 @@ class PreviewTests(unittest.TestCase):
         self.assertTrue(svg.startswith("<svg"))
         self.assertIn("AP-Lobby", svg)
         self.assertIn("</svg>", svg)
+
+    def test_svg_dark_theme_uses_dark_canvas(self):
+        graph = build()
+        light = emit_svg(graph)
+        dark = emit_svg(graph, theme="dark")
+        self.assertIn('fill="#ffffff"', light)
+        self.assertIn('fill="#0b1220"', dark)
+        self.assertNotEqual(light, dark)
 
 
 if __name__ == "__main__":

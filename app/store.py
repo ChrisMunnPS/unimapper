@@ -15,7 +15,7 @@ from cryptography.fernet import Fernet, InvalidToken
 
 
 def _derive_key(secret: str) -> bytes:
-    """Accept a real Fernet key, otherwise derive one deterministically."""
+    """Accept a real Fernet key, otherwise stretch a passphrase with PBKDF2."""
     candidate = (secret or "").strip().encode()
     if candidate:
         try:
@@ -23,7 +23,22 @@ def _derive_key(secret: str) -> bytes:
                 return candidate
         except Exception:
             pass
-    return base64.urlsafe_b64encode(hashlib.sha256((secret or "unimapper").encode()).digest())
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        (secret or "").encode("utf-8"),
+        b"unimapper/session-store/v1",
+        600_000,
+        dklen=32,
+    )
+    return base64.urlsafe_b64encode(digest)
+
+
+def _restrict(path: Path) -> None:
+    """Best-effort owner-only permissions for the session database and key."""
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
 
 
 class Store:
@@ -31,23 +46,26 @@ class Store:
         self.data_dir = Path(data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._conn = sqlite3.connect(self.data_dir / "unimapper.sqlite3", check_same_thread=False)
+        db_path = self.data_dir / "unimapper.sqlite3"
+        self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.execute(
             "create table if not exists kv (key text primary key, value blob not null, updated real not null)"
         )
         self._conn.commit()
+        _restrict(db_path)
         self._fernet = Fernet(_derive_key(secret_key) if secret_key else self._load_key())
 
     def _load_key(self) -> bytes:
         path = self.data_dir / "secret.key"
         if path.exists():
-            return path.read_bytes().strip()
+            data = path.read_bytes().strip()
+            if len(data) != 44:
+                raise ValueError(f"{path} is not a valid Fernet key. Remove it or set SECRET_KEY.")
+            return data
         key = Fernet.generate_key()
-        path.write_bytes(key)
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
+        with open(path, "xb") as handle:
+            handle.write(key)
+        _restrict(path)
         return key
 
     def get(self, key: str) -> Optional[bytes]:

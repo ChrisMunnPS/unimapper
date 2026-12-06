@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 import httpx
 
-from app import collect, totp
+from app import __version__, collect, totp
 from app.config import Settings
 from app.controllers.base import AuthRequired, ControllerClient, ControllerError, ControllerStatus, LoginResult
 from app.models import Snapshot
@@ -37,7 +37,7 @@ class LegacyClient(ControllerClient):
             verify=not settings.allow_insecure_tls,
             follow_redirects=True,
             timeout=self.timeout,
-            headers={"Accept": "application/json", "User-Agent": "UniMapper/0.1"},
+            headers={"Accept": "application/json", "User-Agent": f"UniMapper/{__version__}"},
         )
         self._prefix: str | None = None
         self._pending: Optional[tuple[str, str]] = None

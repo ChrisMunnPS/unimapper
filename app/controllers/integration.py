@@ -6,11 +6,12 @@ we map them; otherwise the diagram is inventory-only and a warning is shown.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import httpx
 
-from app import collect
+from app import __version__, collect
 from app.config import Settings
 from app.controllers.base import ControllerClient, ControllerError, ControllerStatus
 from app.models import Network, Snapshot
@@ -33,7 +34,7 @@ class IntegrationClient(ControllerClient):
             headers={
                 "Accept": "application/json",
                 "X-API-KEY": settings.unifi_api_key,
-                "User-Agent": "UniMapper/0.1",
+                "User-Agent": f"UniMapper/{__version__}",
             },
         )
 
@@ -69,7 +70,68 @@ class IntegrationClient(ControllerClient):
                 break
         return items
 
+    async def _legacy_get(self, path: str) -> Any:
+        """Read the private Network API with the same X-API-KEY.
+
+        Recent Network versions accept API keys on the legacy endpoints too,
+        which gives us port tables, uplinks, LLDP and PoE without a password
+        (and without disabling 2FA on the controller).
+        """
+        for prefix in ("/proxy/network", ""):
+            try:
+                response = await self._client.get(self.base + prefix + path)
+            except httpx.HTTPError:
+                continue
+            if response.status_code == 200:
+                try:
+                    return response.json()
+                except ValueError:
+                    return None
+            if response.status_code not in (401, 403, 404):
+                return None
+        return None
+
+    async def _legacy_snapshot(self) -> Snapshot | None:
+        sites_payload = await self._legacy_get("/api/self/sites")
+        sites = sites_payload.get("data") if isinstance(sites_payload, dict) else None
+        site = _pick_site(sites or [], self.site_pref)
+        if not site:
+            return None
+        site_id = str(site.get("name") or "default")
+        devices_payload, clients_payload, networks_payload = await asyncio.gather(
+            self._legacy_get(f"/api/s/{site_id}/stat/device"),
+            self._legacy_get(f"/api/s/{site_id}/stat/sta"),
+            self._legacy_get(f"/api/s/{site_id}/rest/networkconf"),
+        )
+        if not isinstance(devices_payload, dict) or not isinstance(clients_payload, dict):
+            return None
+        devices_raw = devices_payload.get("data") or []
+        clients_raw = clients_payload.get("data") or []
+        networks_raw = networks_payload.get("data") if isinstance(networks_payload, dict) else []
+        networks = collect.networks_from_legacy(networks_raw or [])
+        net_by_id = {net.id: net for net in networks}
+        devices = [collect.device_from_legacy(raw, net_by_id) for raw in devices_raw]
+        clients = [collect.client_from_legacy(raw, net_by_id) for raw in clients_raw]
+        warnings: list[str] = []
+        if not devices:
+            warnings.append("The controller returned no adopted devices.")
+        elif not any(dev.uplink and dev.uplink.parent_mac for dev in devices):
+            warnings.append("No uplink data was returned; topology links may be missing.")
+        return collect.build_snapshot(
+            site=site_id,
+            site_name=str(site.get("desc") or site.get("name") or self.site_pref),
+            devices=devices,
+            clients=clients,
+            networks=networks,
+            controller=self.base,
+            mode=self.mode,
+            warnings=warnings,
+        )
+
     async def snapshot(self) -> Snapshot:
+        legacy = await self._legacy_snapshot()
+        if legacy is not None:
+            return legacy
         sites = await self._list("/sites")
         site = _pick_site(sites, self.site_pref)
         if not site:

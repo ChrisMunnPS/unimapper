@@ -1,0 +1,29 @@
+services:
+  unimapper:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      AUTH_MODE: ${AUTH_MODE:-demo}
+      CONTROLLER_URL: ${CONTROLLER_URL:-}
+      UNIFI_SITE: ${UNIFI_SITE:-default}
+      ALLOW_INSECURE_TLS: ${ALLOW_INSECURE_TLS:-true}
+      UNIFI_API_KEY: ${UNIFI_API_KEY:-}
+      UNIFI_USERNAME: ${UNIFI_USERNAME:-}
+      UNIFI_PASSWORD: ${UNIFI_PASSWORD:-}
+      UNIFI_TOTP_SECRET: ${UNIFI_TOTP_SECRET:-}
+      # Browser-reachable URL. Use https://embed.diagrams.net for the cloud
+      # editor, or http://localhost:8080 for the local drawio service below.
+      DRAWIO_URL: ${DRAWIO_URL:-http://localhost:8080}
+      DRAWIO_EMBED: ${DRAWIO_EMBED:-true}
+      SECRET_KEY: ${SECRET_KEY:-}
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+
+  # Optional: remove this service if you point DRAWIO_URL at the cloud editor.
+  drawio:
+    image: jgraph/drawio:latest
+    ports:
+      - "8080:8080"
+    restart: unless-stopped

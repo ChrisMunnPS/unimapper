@@ -1,0 +1,134 @@
+import sys
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.controllers.demo import demo_snapshot
+from app.drawio import emit_drawio
+from app.graph import INTERNET_ID, Filters, build_graph
+from app.layout import layout_graph
+from app.preview import emit_svg
+
+
+def build(clients="all", **kwargs):
+    graph = build_graph(demo_snapshot(), Filters(clients=clients, **kwargs))
+    layout_graph(graph)
+    return graph
+
+
+class GraphTests(unittest.TestCase):
+    def test_full_graph_has_expected_nodes_and_unique_ids(self):
+        graph = build()
+        ids = [n.id for n in graph.nodes]
+        self.assertEqual(len(ids), len(set(ids)))
+        kinds = {n.kind for n in graph.nodes}
+        self.assertTrue({"internet", "gateway", "switch", "ap", "client", "unmanaged"} <= kinds)
+        self.assertIn(INTERNET_ID, ids)
+        self.assertEqual(graph.stats["clients"], 10)
+
+    def test_devices_only_filter(self):
+        graph = build(clients="none")
+        self.assertFalse([n for n in graph.nodes if n.kind == "client"])
+
+    def test_hide_offline(self):
+        snapshot = demo_snapshot()
+        snapshot.devices[1].state = 0  # SW-Core
+        graph = build_graph(snapshot, Filters(clients="none", hide_offline=True))
+        self.assertNotIn("n:dev:74-ac-b9-10-00-10", {n.id for n in graph.nodes})
+
+    def test_focus_keeps_path_and_descendants(self):
+        graph = build(focus="AP-Lobby")
+        labels = {n.label for n in graph.nodes}
+        self.assertTrue({"Internet", "UDM-Pro", "SW-Core", "AP-Lobby", "iphone-jane"} <= labels)
+        self.assertNotIn("AP-Guest", labels)
+        self.assertNotIn("cam-front", labels)
+
+    def test_labels_none_removes_edge_labels(self):
+        graph = build(labels="none")
+        self.assertTrue(all(e.label == "" for e in graph.edges))
+
+
+class LayoutTests(unittest.TestCase):
+    def test_no_overlap_within_a_layer(self):
+        graph = build()
+        layers = {}
+        for node in graph.nodes:
+            layers.setdefault(round(node.y, 2), []).append(node)
+        for row in layers.values():
+            row.sort(key=lambda n: n.x)
+            for left, right in zip(row, row[1:]):
+                self.assertLessEqual(left.right, right.x + 0.01, f"{left.id} overlaps {right.id}")
+
+    def test_parents_are_above_children(self):
+        graph = build()
+        by_id = {n.id: n for n in graph.nodes}
+        for edge in graph.edges:
+            source, target = by_id[edge.source], by_id[edge.target]
+            self.assertLess(source.y, target.y, f"{edge.id} is not top-down")
+
+
+class DrawioTests(unittest.TestCase):
+    def test_document_is_valid_and_edges_resolve(self):
+        graph = build()
+        xml = emit_drawio(graph)
+        root = ET.fromstring(xml)
+        self.assertEqual(root.tag, "mxfile")
+        diagram = root.find("diagram")
+        self.assertIsNotNone(diagram)
+        model = diagram.find("mxGraphModel")
+        self.assertIsNotNone(model)
+        cells = model.findall(".//mxCell")
+        ids = [cell.get("id") for cell in cells if cell.get("id")]
+        self.assertEqual(len(ids), len(set(ids)))
+        all_ids = set(ids) | {obj.get("id") for obj in model.iter("UserObject") if obj.get("id")}
+        edges = [cell for cell in cells if cell.get("edge") == "1"]
+        self.assertTrue(edges)
+        for edge in edges:
+            self.assertIn(edge.get("source"), all_ids)
+            self.assertIn(edge.get("target"), all_ids)
+
+    def test_port_cells_are_parented_to_devices(self):
+        graph = build()
+        root = ET.fromstring(emit_drawio(graph))
+        parents = {cell.get("parent") for cell in root.iter("mxCell")}
+        self.assertIn("n:dev:74-ac-b9-10-00-10", parents)
+
+    def test_child_geometry_is_relative_to_parent(self):
+        graph = build()
+        root = ET.fromstring(emit_drawio(graph))
+        geoms = {}
+        for obj in root.iter("UserObject"):
+            geo = obj.find("mxCell/mxGeometry")
+            if obj.get("id") and geo is not None:
+                geoms[obj.get("id")] = geo
+        for cell in root.iter("mxCell"):
+            geo = cell.find("mxGeometry")
+            if cell.get("id") and geo is not None:
+                geoms[cell.get("id")] = geo
+        checked = 0
+        for cell in root.iter("mxCell"):
+            parent = cell.get("parent") or ""
+            geo = cell.find("mxGeometry")
+            if cell.get("vertex") == "1" and geo is not None and parent in geoms:
+                parent_geo = geoms[parent]
+                checked += 1
+                self.assertGreaterEqual(float(geo.get("x")), 0)
+                self.assertGreaterEqual(float(geo.get("y")), 0)
+                self.assertLessEqual(float(geo.get("x")), float(parent_geo.get("width")))
+                self.assertLessEqual(float(geo.get("y")), float(parent_geo.get("height")))
+        self.assertGreater(checked, 10)
+
+
+class PreviewTests(unittest.TestCase):
+    def test_svg_renders(self):
+        graph = build()
+        svg = emit_svg(graph)
+        self.assertTrue(svg.startswith("<svg"))
+        self.assertIn("AP-Lobby", svg)
+        self.assertIn("</svg>", svg)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,429 @@
+"""Emit a native, editable draw.io (``.drawio``) document.
+
+Nodes are built from draw.io primitives: a chassis cell plus child port cells.
+That means no external images, no stencil-library dependency and no licensing
+questions - and edges can anchor on the drawn port positions.
+"""
+
+from __future__ import annotations
+
+import html
+import xml.etree.ElementTree as ET
+from typing import Iterable
+
+from app import panels
+from app.graph import INTERNET_ID
+from app.models import Edge, Graph, Node
+
+DRAWIO_VERSION = "24.7.7"
+
+
+def emit_drawio(graph: Graph, diagram_name: str | None = None) -> str:
+    width = max(850, int(round(graph.width or 850)))
+    height = max(600, int(round(graph.height or 600)))
+
+    mxfile = ET.Element(
+        "mxfile",
+        {
+            "host": "app.diagrams.net",
+            "agent": "UniMapper/0.1",
+            "version": DRAWIO_VERSION,
+            "type": "device",
+        },
+    )
+    diagram = ET.SubElement(
+        mxfile,
+        "diagram",
+        {"id": _diagram_id(graph.title), "name": diagram_name or (graph.title or "UniFi topology")},
+    )
+    model = ET.SubElement(
+        diagram,
+        "mxGraphModel",
+        {
+            "dx": "0",
+            "dy": "0",
+            "grid": "1",
+            "gridSize": "10",
+            "guides": "1",
+            "tooltips": "1",
+            "connect": "1",
+            "arrows": "1",
+            "fold": "1",
+            "page": "1",
+            "pageScale": "1",
+            "pageWidth": str(width),
+            "pageHeight": str(height),
+            "math": "0",
+            "shadow": "0",
+            "background": "#ffffff",
+        },
+    )
+    root = ET.SubElement(model, "root")
+    ET.SubElement(root, "mxCell", {"id": "0"})
+    ET.SubElement(root, "mxCell", {"id": "1", "parent": "0"})
+
+    for node in graph.nodes:
+        _emit_node(root, node)
+    for edge in graph.edges:
+        _emit_edge(root, edge, graph)
+
+    ET.indent(mxfile, space="  ")
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(mxfile, encoding="unicode")
+
+
+def _diagram_id(title: str) -> str:
+    raw = "".join(ch.lower() if ch.isalnum() else "-" for ch in (title or "topology"))
+    return raw.strip("-") or "topology"
+
+
+def _emit_node(root: ET.Element, node: Node) -> None:
+    label = _label_html(node)
+    tooltip = _tooltip(node)
+    tags = ",".join(filter(None, [node.kind, *node.meta.get("tags", [])]))
+    user = ET.SubElement(
+        root,
+        "UserObject",
+        {"id": node.id, "label": label, "tooltip": tooltip, "tags": tags},
+    )
+    cell = ET.SubElement(
+        user,
+        "mxCell",
+        {
+            "style": _node_style(node),
+            "vertex": "1",
+            "parent": "1",
+        },
+    )
+    ET.SubElement(
+        cell,
+        "mxGeometry",
+        {
+            "x": _num(node.x),
+            "y": _num(node.y),
+            "width": _num(node.width),
+            "height": _num(node.height),
+            "as": "geometry",
+        },
+    )
+
+    for idx, port in enumerate(node.ports, start=1):
+        _emit_port(root, node, port.idx or idx, port.up, port.media, port.poe)
+    if node.kind == "gateway":
+        _emit_gateway_wan(root, node)
+        # LAN slots are drawn even when the controller omits the port table.
+        if not node.ports:
+            for idx in range(1, panels.GATEWAY_LAN_PORTS + 1):
+                _emit_port(root, node, idx, False, "GE", False)
+    if node.kind == "ap":
+        _emit_ap_led(root, node)
+    if node.kind == "nvr":
+        _emit_nvr_slots(root, node)
+    if node.kind == "pdu":
+        if node.ports:
+            for idx, port in enumerate(node.ports, start=1):
+                _emit_pdu_outlet(root, node, idx, port.up)
+        else:
+            for idx in range(1, panels.PDU_OUTLETS + 1):
+                _emit_pdu_outlet(root, node, idx, False)
+
+
+def _emit_port(root: ET.Element, node: Node, idx: int, up: bool, media: str, poe: bool) -> None:
+    if node.kind == "gateway" and idx > panels.GATEWAY_LAN_PORTS:
+        return
+    if node.kind == "switch":
+        m = panels.switch_metrics(len(node.ports))
+        x = panels.switch_port_x(idx, int(m["ports"]))
+        y = node.height - 12
+        w = max(4.0, m["pitch"] - 3.0)
+        h = 7.0
+    elif node.kind == "gateway":
+        x = panels.gateway_port_x(idx)
+        y = node.height - 12
+        pitch = panels.gateway_metrics()["pitch"]
+        w = min(12.0, pitch - 4.0)
+        x += (pitch - w) / 2
+        h = 7.0
+    else:
+        return
+    cell = ET.SubElement(
+        root,
+        "mxCell",
+        {
+            "id": f"{node.id}:p{idx}",
+            "value": "",
+            "style": (
+                "rounded=0;html=1;absoluteArcSize=1;"
+                f"fillColor={panels.port_fill(up, media, poe)};"
+                "strokeColor=#0f172a;strokeWidth=0.5;"
+            ),
+            "vertex": "1",
+            "parent": node.id,
+            "connectable": "0",
+        },
+    )
+    ET.SubElement(
+        cell,
+        "mxGeometry",
+        {"x": _num(x), "y": _num(y), "width": _num(w), "height": _num(h), "as": "geometry"},
+    )
+
+
+def _emit_gateway_wan(root: ET.Element, node: Node) -> None:
+    cell = ET.SubElement(
+        root,
+        "mxCell",
+        {
+            "id": f"{node.id}:wan",
+            "value": "",
+            "style": "rounded=0;html=1;fillColor=#38bdf8;strokeColor=#075985;strokeWidth=0.5;",
+            "vertex": "1",
+            "parent": node.id,
+            "connectable": "0",
+        },
+    )
+    ET.SubElement(
+        cell,
+        "mxGeometry",
+        {
+            "x": _num(panels.GATEWAY_WAN_X),
+            "y": "10",
+            "width": _num(panels.GATEWAY_WAN_WIDTH),
+            "height": _num(panels.GATEWAY_WAN_HEIGHT),
+            "as": "geometry",
+        },
+    )
+
+
+def _emit_ap_led(root: ET.Element, node: Node) -> None:
+    cell = ET.SubElement(
+        root,
+        "mxCell",
+        {
+            "id": f"{node.id}:led",
+            "value": "",
+            "style": "ellipse;html=1;fillColor=#0b5fff;strokeColor=none;",
+            "vertex": "1",
+            "parent": node.id,
+            "connectable": "0",
+        },
+    )
+    size = 16
+    ET.SubElement(
+        cell,
+        "mxGeometry",
+        {
+            "x": _num((node.width - size) / 2),
+            "y": _num((node.height - size) / 2),
+            "width": str(size),
+            "height": str(size),
+            "as": "geometry",
+        },
+    )
+
+
+def _emit_nvr_slots(root: ET.Element, node: Node) -> None:
+    count = 4
+    slot_w = 14
+    gap = 6
+    total = count * slot_w + (count - 1) * gap
+    left = (node.width - total) / 2
+    for i in range(count):
+        cell = ET.SubElement(
+            root,
+            "mxCell",
+            {
+                "id": f"{node.id}:bay{i + 1}",
+                "value": "",
+                "style": "rounded=0;html=1;fillColor=#334155;strokeColor=#0f172a;strokeWidth=0.5;",
+                "vertex": "1",
+                "parent": node.id,
+                "connectable": "0",
+            },
+        )
+        ET.SubElement(
+            cell,
+            "mxGeometry",
+            {
+                "x": _num(left + i * (slot_w + gap)),
+                "y": _num(node.height / 2 - 5),
+                "width": str(slot_w),
+                "height": "10",
+                "as": "geometry",
+            },
+        )
+
+
+def _emit_pdu_outlet(root: ET.Element, node: Node, idx: int, up: bool) -> None:
+    cell = ET.SubElement(
+        root,
+        "mxCell",
+        {
+            "id": f"{node.id}:outlet{idx}",
+            "value": "",
+            "style": (
+                "rounded=0;html=1;"
+                f"fillColor={panels.port_fill(up)};strokeColor=#0f172a;strokeWidth=0.5;"
+            ),
+            "vertex": "1",
+            "parent": node.id,
+            "connectable": "0",
+        },
+    )
+    ET.SubElement(
+        cell,
+        "mxGeometry",
+        {
+            "x": _num(panels.pdu_outlet_x(idx)),
+            "y": _num(node.height - 12),
+            "width": "8",
+            "height": "7",
+            "as": "geometry",
+        },
+    )
+
+
+def _emit_edge(root: ET.Element, edge: Edge, graph: Graph) -> None:
+    nodes = {n.id: n for n in graph.nodes}
+    source = nodes.get(edge.source)
+    target = nodes.get(edge.target)
+    if not source or not target:
+        return
+    sx, sy, tx, ty = _anchors(source, target, edge)
+    style = (
+        "edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=none;endFill=0;"
+        "strokeWidth=2;fontSize=9;labelBackgroundColor=#ffffff;fontColor=#334155;"
+        f"strokeColor={_edge_colour(edge.kind)};"
+        f"{_edge_extras(edge.kind)}"
+        f"exitX={sx:.4f};exitY={sy:.4f};exitDx=0;exitDy=0;"
+        f"entryX={tx:.4f};entryY={ty:.4f};entryDx=0;entryDy=0;"
+    )
+    cell = ET.SubElement(
+        root,
+        "mxCell",
+        {
+            "id": edge.id,
+            "value": edge.label or "",
+            "style": style,
+            "edge": "1",
+            "parent": "1",
+            "source": source.id,
+            "target": target.id,
+        },
+    )
+    ET.SubElement(cell, "mxGeometry", {"relative": "1", "as": "geometry"})
+
+
+def _anchors(source: Node, target: Node, edge: Edge) -> tuple[float, float, float, float]:
+    if source.kind == "internet" and target.kind == "gateway":
+        # Land the WAN link on the blue WAN port, not the middle of the chassis.
+        wan = (panels.GATEWAY_WAN_X + panels.GATEWAY_WAN_WIDTH / 2) / max(1.0, target.width)
+        return 0.5, 1.0, wan, 0.0
+    dx = target.x - source.x
+    dy = target.y - source.y
+    if abs(dy) < 24 and abs(dx) > 24:
+        if dx >= 0:
+            return 1.0, 0.5, 0.0, 0.5
+        return 0.0, 0.5, 1.0, 0.5
+    if dy >= 0:
+        sx = _port_fraction(source, edge.source_port) if edge.source == source.id else 0.5
+        return sx, 1.0, 0.5, 0.0
+    sx = _port_fraction(source, edge.target_port) if edge.source != source.id else 0.5
+    return sx, 0.0, 0.5, 1.0
+
+
+def _port_fraction(node: Node, idx: int | None) -> float:
+    if not idx:
+        return 0.5
+    return panels.port_fraction(node.kind, node.width, len(node.ports), idx)
+
+
+def _edge_colour(kind: str) -> str:
+    return {
+        "copper": "#475569",
+        "fiber": "#8b5cf6",
+        "wireless": "#0ea5e9",
+        "lldp": "#94a3b8",
+        "client": "#64748b",
+    }.get(kind, "#475569")
+
+
+def _edge_extras(kind: str) -> str:
+    if kind == "wireless":
+        return "dashed=1;dashPattern=6 4;"
+    if kind == "lldp":
+        return "dashed=1;dashPattern=2 4;"
+    return ""
+
+
+def _label_html(node: Node) -> str:
+    name = html.escape(node.label or "")
+    if node.kind == "internet":
+        return f"<b>{name}</b>"
+    if node.sublabel:
+        # Light text on the dark chassis, dark text on light cards.
+        sub = "#cbd5e1" if node.kind in ("switch", "pdu", "nvr") else "#475569"
+        if node.kind == "gateway":
+            sub = "#dbeafe"
+        return (
+            f"<b>{name}</b><br>"
+            f'<font style="font-size:9px;color:{sub}">{html.escape(node.sublabel)}</font>'
+        )
+    return f"<b>{name}</b>"
+
+
+def _tooltip(node: Node) -> str:
+    meta = node.meta or {}
+    if node.kind == "internet":
+        return "WAN edge"
+    if node.kind == "client":
+        bits = [f"vlan={meta.get('vlan')}" if meta.get("vlan") is not None else ""]
+        if meta.get("essid"):
+            bits.append(f"ssid={meta['essid']}")
+        if meta.get("signal") is not None:
+            bits.append(f"signal={meta['signal']} dBm")
+        bits.append("wired" if meta.get("wired") else "wireless")
+        return f"client {node.mac} · " + " · ".join(b for b in bits if b)
+    if node.kind == "unmanaged":
+        return f"LLDP neighbour {node.mac or node.label}"
+    bits = [
+        f"model={meta.get('model')}" if meta.get("model") else "",
+        f"fw={meta.get('version')}" if meta.get("version") else "",
+        f"{meta.get('panel_ports', 0)} ports",
+        "online" if meta.get("online") else "offline",
+    ]
+    if meta.get("tags"):
+        bits.append("tags=" + ",".join(meta["tags"]))
+    return f"{node.mac} · " + " · ".join(b for b in bits if b)
+
+
+def _node_style(node: Node) -> str:
+    base = "whiteSpace=wrap;html=1;verticalLabelPosition=bottom;verticalAlign=top;spacingTop=3;fontColor=#0f172a;"
+    faceplate = "whiteSpace=wrap;html=1;align=center;verticalAlign=top;spacingTop=2;fontColor=#e5e7eb;fontSize=12;"
+    if node.kind == "switch":
+        return faceplate + "rounded=1;fillColor=#111827;strokeColor=#0f172a;"
+    if node.kind == "gateway":
+        return faceplate.replace("#e5e7eb", "#ffffff").replace("spacingTop=2", "spacingTop=4") + "rounded=1;fillColor=#0b5fff;strokeColor=#0842b8;"
+    if node.kind == "ap":
+        return base + "ellipse;fillColor=#e2e8f0;strokeColor=#475569;"
+    if node.kind == "pdu":
+        return faceplate.replace("fontSize=12", "fontSize=11") + "rounded=1;fillColor=#111827;strokeColor=#0f172a;"
+    if node.kind == "nvr":
+        return faceplate.replace("fontSize=12", "fontSize=11") + "rounded=1;fillColor=#1e293b;strokeColor=#0f172a;"
+    if node.kind == "client":
+        return "whiteSpace=wrap;html=1;align=center;verticalAlign=middle;rounded=1;fillColor=#f8fafc;strokeColor=#94a3b8;fontColor=#0f172a;fontSize=9;"
+    if node.kind == "internet":
+        return (
+            "shape=cloud;whiteSpace=wrap;html=1;fillColor=#eef2ff;strokeColor=#6366f1;"
+            "fontColor=#0f172a;fontSize=11;"
+        )
+    if node.kind == "unmanaged":
+        return "whiteSpace=wrap;html=1;align=center;verticalAlign=middle;rounded=0;dashed=1;dashPattern=5 4;fillColor=#f8fafc;strokeColor=#94a3b8;fontColor=#0f172a;fontSize=10;"
+    return "whiteSpace=wrap;html=1;align=center;verticalAlign=middle;rounded=1;fillColor=#f1f5f9;strokeColor=#94a3b8;fontColor=#0f172a;"
+
+
+def _num(value: float) -> str:
+    return f"{round(float(value), 2):g}"
+
+
+def node_ids(graph: Graph) -> Iterable[str]:
+    return (n.id for n in graph.nodes)

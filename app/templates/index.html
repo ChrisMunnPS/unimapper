@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UniMapper · UniFi topology for draw.io</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true">
+        <rect x="2" y="2" width="44" height="44" rx="12" fill="#0b5fff"/>
+        <circle cx="24" cy="13" r="4" fill="#fff"/>
+        <circle cx="13" cy="34" r="4" fill="#bfdbfe"/>
+        <circle cx="35" cy="34" r="4" fill="#bfdbfe"/>
+        <path d="M24 17v6M15.5 31l6-4M32.5 31l-6-4" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>
+      </svg>
+      <div class="brand-text">
+        <h1>UniMapper</h1>
+        <p>UniFi topology → draw.io</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="statusPill" class="pill">Connecting…</span>
+      <button id="refreshBtn" class="btn ghost" type="button">Refresh inventory</button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <section class="panel">
+        <h2>Source</h2>
+        <dl class="meta">
+          <dt>Mode</dt><dd id="modeValue">—</dd>
+          <dt>Site</dt><dd id="siteValue">—</dd>
+          <dt>Controller</dt><dd id="controllerValue" class="mono">—</dd>
+        </dl>
+        <p id="authHint" class="hint hidden">Session expired or not signed in.
+          <button id="signInBtn" class="link" type="button">Sign in</button>
+        </p>
+      </section>
+
+      <form id="filters" class="panel" autocomplete="off">
+        <h2>Filters</h2>
+        <label class="field">
+          <span>Clients</span>
+          <select id="clients" class="filter">
+            <option value="none">None — devices only</option>
+            <option value="wired" selected>Wired only</option>
+            <option value="all">All — wired + wireless</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>Edge labels</span>
+          <select id="labels" class="filter">
+            <option value="ports" selected>Port + speed + PoE</option>
+            <option value="speeds">Speed only</option>
+            <option value="none">None</option>
+          </select>
+        </label>
+
+        <div class="field-row">
+          <label class="field">
+            <span>Max clients</span>
+            <input id="maxClients" class="filter" type="number" min="0" max="500" step="10" value="60">
+          </label>
+          <label class="field">
+            <span>VLAN</span>
+            <input id="vlan" class="filter" type="number" min="1" max="4094" placeholder="any">
+          </label>
+        </div>
+
+        <label class="check">
+          <input id="hideOffline" class="filter" type="checkbox" checked>
+          <span>Hide offline devices and clients</span>
+        </label>
+        <label class="check">
+          <input id="unmanaged" class="filter" type="checkbox" checked>
+          <span>Show LLDP / unmanaged neighbours</span>
+        </label>
+
+        <label class="field">
+          <span>Focus (device, MAC or hostname)</span>
+          <input id="focus" class="filter" type="text" placeholder="e.g. AP-Lobby">
+        </label>
+        <p class="hint">Focus keeps the path from the gateway to that node, plus everything below it.</p>
+      </form>
+
+      <section class="panel">
+        <h2>Actions</h2>
+        <button id="generateBtn" class="btn primary" type="button">Generate diagram</button>
+        <button id="downloadBtn" class="btn" type="button">Download .drawio</button>
+        <button id="exportPngBtn" class="btn" type="button">Export PNG from draw.io</button>
+        <button id="fitBtn" class="btn" type="button">Fit to view</button>
+      </section>
+    </aside>
+
+    <main class="canvas">
+      <div class="canvas-head">
+        <div id="stats" class="stats">No diagram yet</div>
+        <div id="warnings" class="warnings"></div>
+      </div>
+      <div class="frame-wrap">
+        <div id="empty" class="empty">
+          <h2>Your network, drawn automatically</h2>
+          <p>Generate a diagram to see devices, uplinks, ports and clients in draw.io.</p>
+        </div>
+        <iframe id="drawio" class="frame hidden" title="draw.io diagram" allow="clipboard-write"></iframe>
+        <div id="fallback" class="fallback hidden">
+          <img id="previewImg" alt="UniFi topology preview">
+          <p class="hint">Embedded draw.io is disabled. Set <code>DRAWIO_EMBED=true</code> to edit in place,
+            or download the <code>.drawio</code> file and open it in diagrams.net.</p>
+        </div>
+        <div id="errorBox" class="error-box hidden"></div>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="loginDialog" class="dialog">
+    <form id="loginForm" method="dialog">
+      <h2>Sign in to UniFi</h2>
+      <p class="hint">Use a local read-only administrator. Credentials go only to your controller.</p>
+      <label class="field">
+        <span>Username</span>
+        <input id="username" autocomplete="username" required>
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input id="password" type="password" autocomplete="current-password" required>
+      </label>
+      <label id="totpRow" class="field hidden">
+        <span>2FA code</span>
+        <input id="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="8">
+      </label>
+      <p id="loginError" class="error"></p>
+      <div class="dialog-actions">
+        <button id="loginCancel" class="btn ghost" type="button">Cancel</button>
+        <button id="loginSubmit" class="btn primary" type="submit">Sign in</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script id="config" type="application/json">{{ config | tojson }}</script>
+  <script src="/static/app.js"></script>
+</body>
+</html>

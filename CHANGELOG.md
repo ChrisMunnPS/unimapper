@@ -6,6 +6,15 @@ All notable changes to UniMapper are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-07
+
+### Changed
+
+- Pin the bundled draw.io container to `jgraph/drawio:32.8.0` by digest
+  instead of the floating `latest` tag, for reproducible, reviewable deploys.
+- Emit draw.io documents with `DRAWIO_VERSION=32.8.0` so the file metadata
+  matches the editor the Compose stack ships.
+
 ## [0.2.0] - 2026-12-06
 
 ### Added

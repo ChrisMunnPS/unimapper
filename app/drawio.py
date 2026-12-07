@@ -15,7 +15,7 @@ from app import __version__, panels
 from app.graph import INTERNET_ID
 from app.models import Edge, Graph, Node
 
-DRAWIO_VERSION = "24.7.7"
+DRAWIO_VERSION = "32.8.0"
 
 
 def emit_drawio(graph: Graph, diagram_name: str | None = None) -> str:

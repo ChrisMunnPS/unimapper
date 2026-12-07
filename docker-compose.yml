@@ -25,7 +25,8 @@ services:
 
   # Optional: remove this service if you point DRAWIO_URL at the cloud editor.
   drawio:
-    image: jgraph/drawio:latest
+    # Pinned for reproducible builds. Digest is the multi-arch 32.8.0 image.
+    image: jgraph/drawio:32.8.0@sha256:c1f97fa58e3340b4ef6be808b64cbd112aa1e433fcf8e6c66f32606fbb4efcc0
     ports:
       - "127.0.0.1:8080:8080"
     restart: unless-stopped

@@ -7,7 +7,8 @@ release cadence, treat `main` and the newest tag as supported.
 
 | Version | Supported |
 |---|---|
-| 0.2.x | Yes |
+| 0.3.x | Yes |
+| 0.2.x | No |
 | 0.1.x | No |
 
 ## Reporting a vulnerability
@@ -29,16 +30,19 @@ Rotating the session key invalidates stored controller sessions.
 ## Threat model
 
 UniMapper is a local-first service. It reads network inventory and, in `local`
-mode, can hold a UniFi controller session. It is **not** a multi-tenant service
-and has no user accounts of its own.
+mode, can hold a UniFi controller session. It has its own local accounts and a
+small saved-version store, but it is **not** a multi-tenant service and has no
+remote identity provider.
 
 In scope:
 
-- Leakage of controller credentials, API keys or session cookies at rest or in
-  responses/logs.
-- Authentication bypass or brute-force on the local login/TOTP endpoints.
+- Leakage of controller credentials, API keys, app passwords, session tokens or
+  saved topology XML at rest or in responses/logs.
+- Authentication bypass, privilege escalation between roles, CSRF, or
+  brute-force on either the app or controller login endpoints.
 - Cross-site scripting, clickjacking or cross-origin data access in the UI.
 - SSRF or unsafe redirects caused by controller responses.
+- Malicious `.drawio` uploads (XXE, entity expansion, oversized payloads).
 - Supply-chain and dependency issues.
 
 Out of scope:
@@ -61,8 +65,19 @@ Out of scope:
 - **Session storage**: Fernet-encrypted SQLite. Passphrases are stretched with
   PBKDF2-HMAC-SHA256 (600,000 iterations). Owner-only file modes are applied
   best-effort.
-- **Login throttling**: eight failures per client per five minutes for local
-  sign-in and TOTP.
+- **App accounts**: passwords use PBKDF2-HMAC-SHA256 (600,000 iterations, random
+  salt) with a 12-character minimum. Unknown usernames still pay the hashing
+  time, and comparisons are constant-time.
+- **App sessions**: 32-byte random tokens stored only as SHA-256 hashes, with
+  idle and absolute expiry, server-side revocation, an `HttpOnly`/`SameSite=Lax`
+  cookie and a per-session CSRF token required for every mutation.
+- **Authorization**: `admin`, `editor` and `viewer` are enforced on the server.
+  First-run setup is only permitted while the users table is empty; the last
+  administrator and the acting account itself cannot be deleted.
+- **Version uploads**: `MAX_VERSION_MB` cap, DTD/entity declarations rejected,
+  root element restricted to `mxfile`/`mxGraphModel`, names and notes sanitised.
+- **Login throttling**: eight failures per client per five minutes for app
+  sign-in, controller sign-in and TOTP.
 - **Headers**: CSP with a per-response nonce, `X-Content-Type-Options`,
   `X-Frame-Options`/`frame-ancestors`, `Referrer-Policy`, `Permissions-Policy`
   and HSTS over HTTPS.
@@ -73,11 +88,15 @@ Out of scope:
 ## Deployment checklist
 
 1. Keep `HOST=127.0.0.1` unless you have a reason to expose it.
-2. Put HTTPS and authentication in front of any shared deployment.
-3. Generate a high-entropy `SECRET_KEY` and keep it outside the repository.
-4. Restrict `DATA_DIR` to the service account.
-5. Use a dedicated read-only UniFi account or a scoped API key.
-6. Do not run public instances in `demo` mode; it is an unauthenticated service.
-7. Export and review `pip` dependencies before a release; pin versions in your
+2. Complete first-run setup and keep `APP_AUTH=local` for any shared deployment.
+3. Put HTTPS in front of any shared deployment so cookies gain `Secure` and
+   credentials are not sent in clear text.
+4. Generate a high-entropy `SECRET_KEY` and keep it outside the repository.
+5. Restrict `DATA_DIR` to the service account; it holds account hashes, session
+   hashes, encrypted controller sessions and saved topology.
+6. Use a dedicated read-only UniFi account or a scoped API key.
+7. Do not run public instances in `demo` mode; it is an unauthenticated service.
+8. Export and review `pip` dependencies before a release; pin versions in your
    deployment image.
-8. Back up only what you need; the session database contains controller cookies.
+9. Back up only what you need; the database contains controller cookies and
+   topology. Rotating `SECRET_KEY` invalidates stored controller sessions.

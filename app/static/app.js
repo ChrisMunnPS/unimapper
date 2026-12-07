@@ -1,4 +1,4 @@
-/* UniMapper UI: filters -> /api/diagram -> draw.io embed. */
+/* UniMapper UI: accounts, filters, diagram versions and the draw.io embed. */
 (() => {
   "use strict";
 
@@ -10,9 +10,20 @@
   let lastXml = null;
   let drawioReady = false;
   let embedTimer = null;
+  let pendingExport = null;
   let loginStage = "password";
   let lastParams = new URLSearchParams();
   let requestSeq = 0;
+  let session = null;
+  let lastSiteName = "";
+  let currentRevision = null;
+  let currentScopeLabel = "";
+  let viewingVersion = null;
+  let pendingUploadXml = null;
+  let passwordUserId = null;
+  let confirmResolve = null;
+
+  // -- helpers ---------------------------------------------------------
 
   function filterParams(extra = {}) {
     const params = new URLSearchParams({
@@ -29,9 +40,78 @@
     return params;
   }
 
+  function versionFields() {
+    const vlan = $("vlan").value.trim();
+    return {
+      clients: $("clients").value,
+      labels: $("labels").value,
+      max_clients: Number($("maxClients").value || 60),
+      hide_offline: $("hideOffline").checked,
+      unmanaged: $("unmanaged").checked,
+      focus: $("focus").value.trim(),
+      vlan: vlan ? Number(vlan) : null,
+    };
+  }
+
+  async function api(path, options = {}) {
+    const opts = { ...options };
+    opts.headers = { ...(options.headers || {}) };
+    const method = (opts.method || "GET").toUpperCase();
+    if (!["GET", "HEAD"].includes(method) && session && session.csrf) {
+      opts.headers["X-CSRF-Token"] = session.csrf;
+    }
+    opts.cache = "no-store";
+    const response = await fetch(path, opts);
+    if (response.status === 401 && cfg.appAuth === "local") {
+      const copy = response.clone();
+      const data = await copy.json().catch(() => ({}));
+      if (data.detail === "authentication_required") openAppLogin();
+    }
+    return response;
+  }
+
+  async function errorDetail(response, fallback) {
+    const data = await response.json().catch(() => ({}));
+    return data.detail || fallback;
+  }
+
+  function openDialog(id) {
+    const dialog = $(id);
+    if (dialog.open) return;
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+  }
+
+  function closeDialog(id) {
+    const dialog = $(id);
+    if (dialog.open) dialog.close();
+    else dialog.removeAttribute("open");
+  }
+
+  function notify(message, kind = "ok") {
+    const toast = $("toast");
+    toast.textContent = message;
+    toast.className = `toast ${kind}`;
+    clearTimeout(toast._timer);
+    toast._timer = setTimeout(() => toast.classList.add("hidden"), 4200);
+  }
+
   function setBusy(busy) {
     $("generateBtn").disabled = busy;
     $("generateBtn").textContent = busy ? "Generating…" : "Generate diagram";
+  }
+
+  function updateSaveState() {
+    const canEdit = Boolean(session && session.user && session.user.can_edit);
+    const viewingSaved = Boolean(viewingVersion);
+    const button = $("saveVersionBtn");
+    button.disabled = !canEdit || !lastXml || viewingSaved;
+    button.title = viewingSaved
+      ? "You are viewing a saved version. Close it to save the current topology."
+      : canEdit
+        ? ""
+        : "Your role can open and download versions, but not save them.";
+    $("uploadLabel").classList.toggle("hidden", !canEdit);
   }
 
   function updateStats(data) {
@@ -44,6 +124,8 @@
     ];
     if (s.hidden_clients) bits.push(`${s.hidden_clients} clients hidden`);
     $("stats").textContent = `${data.site || "Site"} · ${bits.join(" · ")}`;
+    lastSiteName = data.site || lastSiteName;
+    if (data.revision) currentRevision = data.revision;
     const warnings = $("warnings");
     warnings.innerHTML = "";
     for (const warning of data.warnings || []) {
@@ -80,9 +162,300 @@
     $("previewImg").src = `/api/preview.svg?${imgParams.toString()}`;
   }
 
+  // -- session and accounts -------------------------------------------
+
+  async function loadSession() {
+    const response = await fetch("/api/session", { cache: "no-store" });
+    if (!response.ok) throw new Error(`Session check failed (${response.status})`);
+    session = await response.json();
+    return session;
+  }
+
+  function renderAccount() {
+    const authenticated = Boolean(session && session.authenticated);
+    $("savedPanel").classList.toggle("hidden", !authenticated);
+    $("accountBtn").classList.toggle("hidden", cfg.appAuth === "off");
+    if (!authenticated) {
+      $("accountInitial").textContent = "?";
+      $("accountLabel").textContent = "Sign in";
+      $("accountBtn").title = "Sign in to UniMapper";
+      return;
+    }
+    const user = session.user || {};
+    $("accountInitial").textContent = (user.username || "U").slice(0, 1).toUpperCase();
+    $("accountLabel").textContent = user.username || "Account";
+    $("accountBtn").title = `${user.username} (${user.role})`;
+    $("savedHint").textContent = user.can_edit
+      ? "Saves keep the edited draw.io XML and the topology it came from."
+      : "Viewers can open and download saved versions, but cannot save or delete.";
+    updateSaveState();
+  }
+
+  async function enterApp() {
+    renderAccount();
+    const status = await refreshStatus();
+    if (!status) return;
+    if (status.auth_required) {
+      openLogin();
+      return;
+    }
+    await loadDiagram(false);
+    await loadVersions();
+  }
+
+  function openAppLogin() {
+    if (!cfg.appAuth || cfg.appAuth === "off") return;
+    $("appLoginError").textContent = "";
+    $("appPassword").value = "";
+    openDialog("appLoginDialog");
+    $("appUsername").focus();
+  }
+
+  async function submitAppLogin(event) {
+    event.preventDefault();
+    const button = $("appLoginSubmit");
+    button.disabled = true;
+    $("appLoginError").textContent = "";
+    try {
+      const response = await fetch("/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: $("appUsername").value.trim(),
+          password: $("appPassword").value,
+        }),
+      });
+      if (!response.ok) throw new Error(await errorDetail(response, "Sign-in failed."));
+      session = await response.json();
+      $("appPassword").value = "";
+      closeDialog("appLoginDialog");
+      await enterApp();
+    } catch (error) {
+      $("appLoginError").textContent = error.message || String(error);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function openSetup() {
+    $("setupError").textContent = "";
+    openDialog("setupDialog");
+    $("setupUsername").focus();
+  }
+
+  async function submitSetup(event) {
+    event.preventDefault();
+    const button = $("setupSubmit");
+    $("setupError").textContent = "";
+    const password = $("setupPassword").value;
+    if (password !== $("setupConfirm").value) {
+      $("setupError").textContent = "The passwords do not match.";
+      return;
+    }
+    button.disabled = true;
+    try {
+      const response = await fetch("/api/setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: $("setupUsername").value.trim(),
+          password,
+        }),
+      });
+      if (!response.ok) throw new Error(await errorDetail(response, "Setup failed."));
+      session = await response.json();
+      $("setupPassword").value = "";
+      $("setupConfirm").value = "";
+      closeDialog("setupDialog");
+      notify("Administrator account created.");
+      await enterApp();
+    } catch (error) {
+      $("setupError").textContent = error.message || String(error);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function logout() {
+    try {
+      await api("/api/logout", { method: "POST" });
+    } catch (error) {
+      /* reload clears the client state either way */
+    }
+    window.location.reload();
+  }
+
+  async function openAccount() {
+    if (!session || !session.authenticated) {
+      openAppLogin();
+      return;
+    }
+    if (!session.user) return;
+    const user = session.user;
+    $("accountMeta").textContent = `${user.username} · ${user.role}`;
+    const admin = cfg.appAuth === "local" && user.is_admin;
+    $("userAdmin").classList.toggle("hidden", !admin);
+    $("userError").textContent = "";
+    if (admin) await loadUsers();
+    openDialog("accountDialog");
+  }
+
+  async function loadUsers() {
+    const list = $("userList");
+    list.innerHTML = "";
+    const response = await api("/api/users");
+    if (!response.ok) {
+      $("userError").textContent = await errorDetail(response, "Could not load accounts.");
+      return;
+    }
+    const data = await response.json();
+    for (const user of data.users || []) {
+      const item = document.createElement("li");
+      item.className = "user-row";
+      const label = document.createElement("div");
+      const name = document.createElement("strong");
+      name.textContent = user.username;
+      const role = document.createElement("span");
+      role.className = "role-badge";
+      role.textContent = user.role;
+      label.append(name, role);
+      const actions = document.createElement("div");
+      actions.className = "row-actions";
+      const reset = document.createElement("button");
+      reset.type = "button";
+      reset.className = "mini-btn";
+      reset.textContent = "Reset password";
+      reset.addEventListener("click", () => openPasswordReset(user));
+      actions.appendChild(reset);
+      if (session.user && user.id === session.user.id) {
+        const self = document.createElement("span");
+        self.className = "mini-note";
+        self.textContent = "You";
+        actions.appendChild(self);
+      } else {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "mini-btn danger";
+        remove.textContent = "Delete";
+        remove.addEventListener("click", () => deleteUser(user));
+        actions.appendChild(remove);
+      }
+      item.append(label, actions);
+      list.appendChild(item);
+    }
+    if (!list.children.length) {
+      const empty = document.createElement("li");
+      empty.className = "version-empty";
+      empty.textContent = "No local accounts yet.";
+      list.appendChild(empty);
+    }
+  }
+
+  async function createUser(event) {
+    event.preventDefault();
+    const button = $("createUserBtn");
+    button.disabled = true;
+    $("userError").textContent = "";
+    try {
+      const response = await api("/api/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: $("newUsername").value.trim(),
+          password: $("newUserPassword").value,
+          role: $("newRole").value,
+        }),
+      });
+      if (!response.ok) throw new Error(await errorDetail(response, "Could not create the account."));
+      const data = await response.json();
+      $("newUsername").value = "";
+      $("newUserPassword").value = "";
+      $("newRole").value = "viewer";
+      notify(`Created ${data.user.username} (${data.user.role}).`);
+      await loadUsers();
+    } catch (error) {
+      $("userError").textContent = error.message || String(error);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function openPasswordReset(user) {
+    passwordUserId = user.id;
+    $("passwordFor").textContent = `Set a new password for ${user.username}. Their other sessions will be signed out.`;
+    $("newPassword").value = "";
+    $("passwordError").textContent = "";
+    openDialog("passwordDialog");
+    $("newPassword").focus();
+  }
+
+  async function submitPasswordReset(event) {
+    event.preventDefault();
+    if (!passwordUserId) return;
+    const button = $("passwordSubmit");
+    button.disabled = true;
+    $("passwordError").textContent = "";
+    try {
+      const response = await api(`/api/users/${passwordUserId}/password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: $("newPassword").value }),
+      });
+      if (!response.ok) throw new Error(await errorDetail(response, "Could not reset the password."));
+      closeDialog("passwordDialog");
+      notify("Password updated.");
+      passwordUserId = null;
+      await loadUsers();
+    } catch (error) {
+      $("passwordError").textContent = error.message || String(error);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  async function deleteUser(user) {
+    const okay = await confirmAction(
+      "Delete account?",
+      `${user.username} will be signed out and removed. Their saved diagram versions stay in place.`,
+      "Delete account"
+    );
+    if (!okay) return;
+    const response = await api(`/api/users/${user.id}`, { method: "DELETE" });
+    if (!response.ok) {
+      $("userError").textContent = await errorDetail(response, "Could not delete the account.");
+      return;
+    }
+    notify(`Deleted ${user.username}.`);
+    await loadUsers();
+  }
+
+  // -- confirmation ----------------------------------------------------
+
+  function confirmAction(title, message, label = "Delete") {
+    $("confirmTitle").textContent = title;
+    $("confirmMessage").textContent = message;
+    $("confirmOk").textContent = label;
+    openDialog("confirmDialog");
+    return new Promise((resolve) => {
+      confirmResolve = resolve;
+    });
+  }
+
+  function finishConfirm(value) {
+    closeDialog("confirmDialog");
+    if (confirmResolve) {
+      const resolve = confirmResolve;
+      confirmResolve = null;
+      resolve(value);
+    }
+  }
+
+  // -- diagram ---------------------------------------------------------
+
   async function refreshStatus() {
     try {
-      const response = await fetch("/api/status", { cache: "no-store" });
+      const response = await api("/api/status");
+      if (!response.ok) return null;
       const data = await response.json();
       $("modeValue").textContent = data.mode || "—";
       $("siteValue").textContent = data.site || "—";
@@ -112,19 +485,20 @@
     const params = filterParams(force ? { refresh: "1" } : {});
     lastParams = params;
     try {
-      const response = await fetch(`/api/diagram?${params.toString()}`, { cache: "no-store" });
+      const response = await api(`/api/diagram?${params.toString()}`);
       if (seq !== requestSeq) return;
       if (response.status === 401) {
-        openLogin();
+        const data = await response.clone().json().catch(() => ({}));
+        if (data.detail === "authentication_required") openAppLogin();
+        else openLogin();
         return;
       }
-      if (!response.ok) {
-        const detail = await response.json().catch(() => ({}));
-        throw new Error(detail.detail || `Request failed (${response.status})`);
-      }
+      if (!response.ok) throw new Error(await errorDetail(response, `Request failed (${response.status})`));
       const data = await response.json();
       if (seq !== requestSeq) return;
       lastXml = data.xml;
+      viewingVersion = null;
+      renderViewing();
       updateStats(data);
       if (cfg.embed) {
         showFrame();
@@ -133,6 +507,7 @@
         showFallback(params);
       }
       $("empty").classList.add("hidden");
+      updateSaveState();
     } catch (error) {
       if (seq === requestSeq) showError(error.message || String(error));
     } finally {
@@ -219,13 +594,35 @@
         postLoad();
       } else if (data.event === "save" && data.xml) {
         lastXml = data.xml;
+        updateSaveState();
       } else if (data.event === "export" && data.data) {
-        downloadDataUri(data.data, data.format === "xmlpng" ? "unimapper.png" : "unimapper.png");
+        if (data.format === "xml" && pendingExport) {
+          clearTimeout(pendingExport.timer);
+          const resolve = pendingExport.resolve;
+          pendingExport = null;
+          lastXml = data.data;
+          updateSaveState();
+          resolve(data.data);
+        } else {
+          downloadDataUri(data.data, "unimapper.png");
+        }
       }
     });
 
     $("drawio").src = drawioSrc();
     startEmbedTimer();
+  }
+
+  function exportXml(timeout = 9000) {
+    if (!cfg.embed || !drawioReady) return Promise.resolve(lastXml);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pendingExport = null;
+        reject(new Error("draw.io did not return the edited diagram. Try again."));
+      }, timeout);
+      pendingExport = { resolve, reject, timer };
+      sendToDrawio({ action: "export", format: "xml" });
+    });
   }
 
   function downloadDataUri(dataUri, filename) {
@@ -236,6 +633,253 @@
     link.click();
     link.remove();
   }
+
+  // -- diagram versions ------------------------------------------------
+
+  function renderViewing() {
+    const badge = $("viewingBadge");
+    if (!viewingVersion) {
+      badge.classList.add("hidden");
+      badge.textContent = "";
+      return;
+    }
+    const stale = viewingVersion.outdated ? " · topology changed" : "";
+    badge.textContent = `Viewing saved: ${viewingVersion.name}${stale} ✕`;
+    badge.classList.remove("hidden");
+    badge.title = "Back to the current topology";
+  }
+
+  function addBadge(parent, text, kind) {
+    const badge = document.createElement("span");
+    badge.className = `badge ${kind}`;
+    badge.textContent = text;
+    parent.appendChild(badge);
+  }
+
+  function renderVersions(items, canEdit) {
+    const list = $("versionList");
+    list.innerHTML = "";
+    if (!items.length) {
+      const empty = document.createElement("li");
+      empty.className = "version-empty";
+      empty.textContent = "No saved versions yet. Save the current diagram or upload an edited .drawio file.";
+      list.appendChild(empty);
+      return;
+    }
+    for (const item of items) {
+      const row = document.createElement("li");
+      row.className = "version-row";
+      if (viewingVersion && viewingVersion.id === item.id) row.classList.add("active");
+
+      const top = document.createElement("div");
+      top.className = "version-top";
+      const name = document.createElement("strong");
+      name.className = "version-name";
+      name.textContent = item.name;
+      const badges = document.createElement("span");
+      badges.className = "badges";
+      if (item.is_latest) addBadge(badges, "Latest", "ok");
+      if (item.outdated === true) addBadge(badges, "Topology changed", "warn");
+      else if (item.outdated === false && item.is_latest) addBadge(badges, "Up to date", "ok");
+      if (!item.is_current_scope) addBadge(badges, "Other filters", "muted");
+      top.append(name, badges);
+
+      const meta = document.createElement("div");
+      meta.className = "version-meta";
+      meta.textContent = `${new Date(item.created_at * 1000).toLocaleString()} · ${item.created_by_name}`;
+
+      const scope = document.createElement("div");
+      scope.className = "version-scope";
+      scope.textContent = item.scope_label;
+      if (item.note) {
+        const note = document.createElement("div");
+        note.className = "version-note";
+        note.textContent = item.note;
+        row.append(top, meta, scope, note);
+      } else {
+        row.append(top, meta, scope);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "version-actions";
+      const load = document.createElement("button");
+      load.type = "button";
+      load.className = "mini-btn";
+      load.textContent = "Load";
+      load.disabled = !cfg.embed;
+      load.title = cfg.embed
+        ? "Open this version in draw.io"
+        : "Set DRAWIO_EMBED=true to open versions in the editor";
+      load.addEventListener("click", () => loadVersion(item));
+      const download = document.createElement("button");
+      download.type = "button";
+      download.className = "mini-btn";
+      download.textContent = "Download";
+      download.addEventListener("click", () => downloadVersion(item));
+      actions.append(load, download);
+      if (canEdit) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "mini-btn danger";
+        remove.textContent = "Delete";
+        remove.addEventListener("click", () => deleteVersion(item));
+        actions.appendChild(remove);
+      }
+      row.appendChild(actions);
+      list.appendChild(row);
+    }
+  }
+
+  async function loadVersions() {
+    $("savedError").textContent = "";
+    try {
+      const response = await api(`/api/versions?${filterParams().toString()}`);
+      if (!response.ok) {
+        if (response.status === 401) return;
+        $("savedError").textContent = await errorDetail(response, "Could not load saved versions.");
+        return;
+      }
+      const data = await response.json();
+      currentRevision = data.current_revision;
+      currentScopeLabel = data.current_scope_label || "";
+      $("savedScope").textContent = currentScopeLabel;
+      $("savedScope").title = currentScopeLabel;
+      renderVersions(data.versions || [], Boolean(data.can_edit));
+    } catch (error) {
+      $("savedError").textContent = error.message || String(error);
+    }
+  }
+
+  async function loadVersion(item) {
+    if (!cfg.embed) return;
+    try {
+      const response = await api(`/api/versions/${item.id}`);
+      if (!response.ok) throw new Error(await errorDetail(response, "Could not load the version."));
+      const version = await response.json();
+      version.outdated = currentRevision ? version.revision !== currentRevision : null;
+      lastXml = version.xml;
+      viewingVersion = version;
+      renderViewing();
+      updateSaveState();
+      showFrame();
+      if (drawioReady) postLoad();
+      else reloadDrawio();
+      renderVersions(
+        await currentVersionRows(),
+        Boolean(session && session.user && session.user.can_edit)
+      );
+      notify(`Opened ${version.name}.`);
+    } catch (error) {
+      $("savedError").textContent = error.message || String(error);
+    }
+  }
+
+  async function currentVersionRows() {
+    const response = await api(`/api/versions?${filterParams().toString()}`);
+    if (!response.ok) return [];
+    const data = await response.json();
+    return data.versions || [];
+  }
+
+  function downloadVersion(item) {
+    window.location.href = `/api/versions/${item.id}.drawio`;
+  }
+
+  async function deleteVersion(item) {
+    const okay = await confirmAction(
+      "Delete saved version?",
+      `“${item.name}” will be removed permanently. Other versions are not affected.`,
+      "Delete version"
+    );
+    if (!okay) return;
+    const response = await api(`/api/versions/${item.id}`, { method: "DELETE" });
+    if (!response.ok) {
+      $("savedError").textContent = await errorDetail(response, "Could not delete the version.");
+      return;
+    }
+    if (viewingVersion && viewingVersion.id === item.id) {
+      viewingVersion = null;
+      renderViewing();
+      await loadDiagram(false);
+    }
+    notify(`Deleted ${item.name}.`);
+    await loadVersions();
+  }
+
+  function openSaveDialog(xml = null, suggestedName = "") {
+    pendingUploadXml = xml;
+    $("saveError").textContent = "";
+    $("saveNote").value = "";
+    const site = lastSiteName || "UniFi";
+    const stamp = new Date().toLocaleString();
+    $("saveName").value = suggestedName || `${site} · ${stamp}`;
+    const source = xml ? "Uploaded file" : cfg.embed && drawioReady ? "Current draw.io canvas" : "Generated topology";
+    $("saveSummary").textContent = `${source} · ${currentScopeLabel || "current filters"}`;
+    openDialog("saveDialog");
+    $("saveName").focus();
+    $("saveName").select();
+  }
+
+  async function resolveXmlForSave() {
+    if (pendingUploadXml) return pendingUploadXml;
+    if (cfg.embed && drawioReady) return exportXml();
+    if (lastXml) return lastXml;
+    const response = await api(`/api/diagram?${filterParams().toString()}`);
+    if (!response.ok) throw new Error(await errorDetail(response, "Could not generate the diagram."));
+    const data = await response.json();
+    lastXml = data.xml;
+    return lastXml;
+  }
+
+  async function submitSave(event) {
+    event.preventDefault();
+    const button = $("saveSubmit");
+    button.disabled = true;
+    button.textContent = "Saving…";
+    $("saveError").textContent = "";
+    try {
+      const xml = await resolveXmlForSave();
+      if (!xml) throw new Error("There is no diagram to save yet.");
+      const response = await api("/api/versions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: $("saveName").value.trim(),
+          note: $("saveNote").value.trim(),
+          xml,
+          ...versionFields(),
+        }),
+      });
+      if (!response.ok) throw new Error(await errorDetail(response, "Could not save the version."));
+      const data = await response.json();
+      closeDialog("saveDialog");
+      pendingUploadXml = null;
+      notify(`Saved “${data.version.name}”.`);
+      await loadVersions();
+    } catch (error) {
+      $("saveError").textContent = error.message || String(error);
+    } finally {
+      button.disabled = false;
+      button.textContent = "Save version";
+    }
+  }
+
+  function handleUpload(event) {
+    const file = event.target.files && event.target.files[0];
+    event.target.value = "";
+    if (!file) return;
+    const limit = (cfg.maxVersionMB || 8) * 1024 * 1024;
+    if (file.size > limit) {
+      notify(`That file is larger than ${cfg.maxVersionMB || 8} MB.`, "warn");
+      return;
+    }
+    file.text().then((text) => {
+      const suggested = file.name.replace(/\.(drawio|xml)$/i, "");
+      openSaveDialog(text, suggested);
+    });
+  }
+
+  // -- UniFi controller login -----------------------------------------
 
   function openLogin() {
     loginStage = "password";
@@ -270,7 +914,7 @@
         loginStage === "totp"
           ? { code: $("totp").value.trim() }
           : { username: $("username").value, password: $("password").value };
-      const response = await fetch(endpoint, {
+      const response = await api(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -289,6 +933,7 @@
       $("password").value = "";
       await refreshStatus();
       await loadDiagram(true);
+      await loadVersions();
     } catch (error) {
       $("loginError").textContent = error.message || String(error);
     } finally {
@@ -315,10 +960,12 @@
       }
       if (cfg.embed) reloadDrawio();
     });
+
     $("generateBtn").addEventListener("click", () => loadDiagram(false));
     $("refreshBtn").addEventListener("click", async () => {
       await refreshStatus();
       await loadDiagram(true);
+      await loadVersions();
     });
     $("downloadBtn").addEventListener("click", () => {
       // Keep any manual edits the embed has reported back to us.
@@ -339,19 +986,55 @@
       if (!cfg.embed) return;
       sendToDrawio({ action: "fit", border: 24, maxScale: 1 });
     });
+
     $("signInBtn").addEventListener("click", openLogin);
     $("loginCancel").addEventListener("click", closeLogin);
     $("loginForm").addEventListener("submit", submitLogin);
 
+    $("appLoginForm").addEventListener("submit", submitAppLogin);
+    $("appLoginCancel").addEventListener("click", () => closeDialog("appLoginDialog"));
+    $("setupForm").addEventListener("submit", submitSetup);
+    // Setup is mandatory on a fresh install: keep the dialog open if the user
+    // presses Escape before creating the first administrator.
+    $("setupDialog").addEventListener("cancel", (event) => event.preventDefault());
+    $("setupDialog").addEventListener("close", () => {
+      if (session && session.setup_required) setTimeout(openSetup, 0);
+    });
+    $("accountBtn").addEventListener("click", openAccount);
+    $("accountClose").addEventListener("click", () => closeDialog("accountDialog"));
+    $("logoutBtn").addEventListener("click", logout);
+    $("createUserForm").addEventListener("submit", createUser);
+    $("passwordForm").addEventListener("submit", submitPasswordReset);
+    $("passwordCancel").addEventListener("click", () => closeDialog("passwordDialog"));
+    $("confirmCancel").addEventListener("click", () => finishConfirm(false));
+    $("confirmOk").addEventListener("click", () => finishConfirm(true));
+    $("confirmDialog").addEventListener("cancel", (event) => {
+      event.preventDefault();
+      finishConfirm(false);
+    });
+
+    $("saveVersionBtn").addEventListener("click", () => openSaveDialog());
+    $("uploadDrawio").addEventListener("change", handleUpload);
+    $("saveForm").addEventListener("submit", submitSave);
+    $("saveCancel").addEventListener("click", () => {
+      pendingUploadXml = null;
+      closeDialog("saveDialog");
+    });
+    $("viewingBadge").addEventListener("click", () => loadDiagram(false));
+
     document.querySelectorAll(".filter").forEach((element) => {
       const eventName = element.type === "text" || element.type === "number" ? "input" : "change";
       element.addEventListener(eventName, debounce(() => loadDiagram(false), 450));
+      element.addEventListener(eventName, debounce(() => loadVersions(), 700));
     });
 
-    refreshStatus().then((status) => {
-      if (status.auth_required) openLogin();
-      else loadDiagram(false);
-    });
+    loadSession()
+      .then((data) => {
+        if (data.setup_required) openSetup();
+        else if (data.app_auth === "local" && !data.authenticated) openAppLogin();
+        else enterApp();
+      })
+      .catch((error) => showError(error.message || String(error)));
   }
 
   document.addEventListener("DOMContentLoaded", init);

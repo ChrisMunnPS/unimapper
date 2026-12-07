@@ -6,6 +6,36 @@ All notable changes to UniMapper are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-07
+
+### Added
+
+- **Local accounts, independent of the UniFi controller**: first-run setup
+  creates the initial administrator, and an admin can add `admin`, `editor`
+  and `viewer` accounts with per-account password resets.
+- **Saved diagram versions** stored in SQLite with the edited draw.io XML, the
+  filter scope, the author and a topology fingerprint. Each row is marked
+  **Latest**, **Up to date** or **Topology changed**, and can be loaded into the
+  editor, downloaded or deleted.
+- Save the current diagram, or upload an edited `.drawio` file when the
+  embedded editor is disabled.
+- `/api/session`, `/api/setup`, `/api/login`, `/api/logout`, `/api/users` and
+  `/api/versions` endpoints, plus `APP_AUTH`, `SESSION_HOURS`,
+  `SESSION_MAX_DAYS`, `COOKIE_SECURE`, `VERSION_RETENTION` and `MAX_VERSION_MB`.
+- Port-accurate uplinks: switch and gateway edges now anchor on the parent
+  device's real port using `uplink_remote_port`, with the parent LLDP table as a
+  fallback. The SVG preview uses the same anchors.
+
+### Security
+
+- PBKDF2-HMAC-SHA256 password hashing (600,000 iterations, 12-character
+  minimum), hashed session tokens, per-session CSRF tokens and server-side role
+  checks.
+- Login throttling for app accounts as well as the controller, and guard rails
+  against deleting the last administrator or your own account.
+- Uploaded versions are size-limited and reject DTDs, entities and non-draw.io
+  roots.
+
 ## [0.2.1] - 2026-12-07
 
 ### Changed

@@ -7,7 +7,7 @@ UniMapper pulls devices, uplinks, port tables, PoE state, LLDP neighbours and cl
 The app ships with a demo site, so it runs before you connect anything. It has a light/dark UI that follows the operating system until you choose a theme, then remembers your choice.
 
 ![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
-![version](https://img.shields.io/badge/version-0.2.1-16a34a)
+![version](https://img.shields.io/badge/version-0.3.0-16a34a)
 
 ## Quick start (demo)
 
@@ -19,7 +19,7 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-Open <http://127.0.0.1:8000>. No controller is required in demo mode.
+Open <http://127.0.0.1:8000>. No controller is required in demo mode. The first visit asks you to create the administrator account (`APP_AUTH=local`).
 
 The Python app binds to `127.0.0.1` by default. Set `HOST=0.0.0.0` only when you intend to expose it, preferably behind HTTPS and an authenticating reverse proxy.
 
@@ -74,6 +74,12 @@ UNIFI_API_KEY=...
 |---|---|---|
 | `HOST` | `127.0.0.1` | bind address; `0.0.0.0` only behind HTTPS/auth |
 | `PORT` | `8000` | listen port |
+| `APP_AUTH` | `local` | `local` accounts in `DATA_DIR`, or `off` for trusted loopback |
+| `SESSION_HOURS` | `12` | idle session lifetime |
+| `SESSION_MAX_DAYS` | `7` | absolute session lifetime |
+| `COOKIE_SECURE` | `auto` | `auto` sets `Secure` on HTTPS, or force `true`/`false` |
+| `VERSION_RETENTION` | `50` | saved versions kept per site + filter scope |
+| `MAX_VERSION_MB` | `8` | maximum `.drawio` upload size |
 | `AUTH_MODE` | `demo` | `demo`, `local`, `apikey` |
 | `CONTROLLER_URL` | — | `https://host` (scheme optional) |
 | `UNIFI_SITE` | `default` | site name, description or id |
@@ -112,6 +118,25 @@ With `DRAWIO_EMBED=false` (the code default) the page shows a server-rendered SV
 - Self-hosted drawio is just `docker run -p 8080:8080 jgraph/drawio`; the embed protocol (`?embed=1&proto=json`) works the same as the cloud service.
 - If you expose UniMapper beyond localhost, put authentication in front of it. It can read network configuration and holds a controller session.
 
+## Accounts and saved diagrams
+
+UniMapper keeps its own local accounts, separate from the UniFi controller login.
+
+- On a fresh install the browser opens **Create the first administrator** before anything else. Setup only succeeds while the users table is empty.
+- Roles are **admin** (manage accounts, save/delete), **editor** (save/delete) and **viewer** (open/download).
+- Sessions are random tokens hashed in SQLite, stored in an `HttpOnly`, `SameSite=Lax` cookie. Every mutation also needs a per-session CSRF token.
+- Passwords are PBKDF2-HMAC-SHA256 with 600,000 iterations and at least 12 characters.
+
+Saved versions keep the **edited draw.io XML** plus the filters and the topology fingerprint it was exported from:
+
+- **Save current diagram** stores the live generated diagram, or the edited canvas when the embedded editor is connected.
+- **Upload edited .drawio** imports a file you edited in diagrams.net (8 MB limit by default). DTDs and entity declarations are rejected.
+- **Load / Download / Delete** act on individual versions; viewers can load and download but not change anything.
+- Each row shows **Latest**, **Up to date** or **Topology changed**. "Topology changed" means the controller's devices, ports or clients differ from when that version was saved.
+- Versions are trimmed per site + filter scope to `VERSION_RETENTION`, so saving often does not grow the database without bound.
+
+`APP_AUTH=off` skips the app login and is only sensible on a trusted loopback. Set `APP_AUTH=local` (the default) whenever more than one person can reach the port.
+
 ## What the diagram contains
 
 - Internet cloud → gateway(s), then switches/APs/PDUs/NVRs in uplink order.
@@ -131,12 +156,15 @@ UniMapper is designed as a **local-first** tool. It can read network inventory a
 - TLS verification is on by default. `ALLOW_INSECURE_TLS=true` is an explicit opt-in for self-signed UniFi console certificates.
 - Credentials live in environment variables or `.env` (ignored by git and Docker build context); they are never written to the repository.
 - Controller sessions are encrypted at rest with Fernet in SQLite. Use a high-entropy `SECRET_KEY` or protect `DATA_DIR/secret.key`.
-- Sign-in endpoints are rate-limited per client (8 failures / 5 minutes).
+- Sign-in endpoints are rate-limited per client (8 failures / 5 minutes), for both UniMapper and the controller login.
+- Local account passwords are PBKDF2-SHA256 (600,000 iterations); session tokens are stored only as SHA-256 hashes.
+- Mutations require a per-session CSRF token; cookies are `HttpOnly` and `SameSite=Lax`, and gain `Secure` on HTTPS.
+- Roles are enforced on the server, not just hidden in the UI: viewers cannot save or delete.
 - Responses include a strict CSP, `nosniff`, `frame-ancestors 'self'`, no-referrer and a minimal permissions policy.
 - API responses are `Cache-Control: no-store`.
-- The app does not set its own session cookie; the UniFi controller cookie is stored server-side, encrypted.
+- The UniFi controller cookie is stored server-side, encrypted; the app session cookie holds only a random token.
 
-Before exposing it beyond your machine: terminate HTTPS, add an authenticating reverse proxy, keep `DATA_DIR` owner-only, and do not run in `demo` mode as a public service. See [SECURITY.md](SECURITY.md) for the threat model and reporting process.
+Before exposing it beyond your machine: terminate HTTPS, keep `DATA_DIR` owner-only, complete first-run setup, and do not run in `demo` mode as a public service. See [SECURITY.md](SECURITY.md) for the threat model and reporting process.
 
 ## Versioning
 
@@ -152,7 +180,9 @@ UniMapper follows [Semantic Versioning](https://semver.org/) and [Keep a Changel
 app/
   main.py            FastAPI routes, snapshot cache, auth endpoints
   config.py          environment settings
-  store.py           encrypted SQLite key/value store
+  store.py           SQLite: encrypted sessions, local accounts, versions
+  auth.py            password hashing, app sessions, roles
+  versions.py        topology fingerprint, filter scope, XML validation
   models.py          Device/Port/Client/Graph types
   collect.py         raw UniFi payload normalisation
   controllers/       demo, local (legacy + TOTP), apikey (integration)
@@ -171,10 +201,23 @@ tests/
 | Endpoint | Purpose |
 |---|---|
 | `GET /` | UI |
-| `GET /api/status` | mode, auth state, site, controller |
-| `POST /api/auth/login` | `{username,password}` → `ok` or `totp_required` |
-| `POST /api/auth/totp` | `{code}` to finish a 2FA login |
-| `GET /api/diagram` | `{xml, stats, warnings}` for current filters |
+| `GET /api/session` | app login state, current user, CSRF token |
+| `POST /api/setup` | create the first administrator (users table must be empty) |
+| `POST /api/login` | app sign-in `{username,password}` |
+| `POST /api/logout` | end the app session |
+| `GET /api/users` | list local accounts (admin) |
+| `POST /api/users` | create an account (admin) |
+| `POST /api/users/{id}/password` | reset a password (admin) |
+| `DELETE /api/users/{id}` | delete an account (admin) |
+| `GET /api/versions` | saved versions for the current site + scope, with badges |
+| `POST /api/versions` | save a version (editor/admin) |
+| `GET /api/versions/{id}` | version metadata + XML |
+| `GET /api/versions/{id}.drawio` | download a version |
+| `DELETE /api/versions/{id}` | delete a version (editor/admin) |
+| `GET /api/status` | mode, auth state, site, controller, current user |
+| `POST /api/auth/login` | controller `{username,password}` → `ok` or `totp_required` |
+| `POST /api/auth/totp` | `{code}` to finish a 2FA controller login |
+| `GET /api/diagram` | `{xml, stats, warnings, revision}` for current filters |
 | `GET /api/diagram.drawio` | download the XML |
 | `GET /api/preview.svg` | server-rendered preview |
 | `GET /api/health` | liveness |
@@ -195,6 +238,6 @@ The core pipeline (normalisation, graph/filters/focus, layout, XML and SVG) is d
 - One controller and one site per instance.
 - One physical page per diagram. VLAN/WLAN/client pages and building groups are next.
 - Layout is a tidy tree; redundant links are drawn but do not influence ranking. ELK is a drop-in upgrade behind `layout.py`.
-- Diagram edits are not persisted server-side: they live in the browser session. **Download .drawio** captures the current editor XML, so export before closing the tab.
+- Diagram edits are saved as **versions** in SQLite when you use **Save current diagram** or **Upload edited .drawio**. Edits that are only in the browser are still lost when the tab closes, so save before you leave.
 - Icons are generic primitives, not Ubiquiti trademarks. A custom stencil pack can be added later.
 - Client limits keep large sites readable; aggregation nodes are planned.

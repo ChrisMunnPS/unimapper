@@ -29,7 +29,13 @@ RAW_DEVICE = {
             "native_networkconf_id": "net-iot",
         }
     ],
-    "uplink": {"uplink_mac": "AA:BB:CC:00:00:01", "port_idx": 2, "type": "wired", "speed": 1000},
+    "uplink": {
+        "uplink_mac": "AA:BB:CC:00:00:01",
+        "uplink_remote_port": 9,
+        "port_idx": 2,
+        "type": "wired",
+        "speed": 1000,
+    },
     "lldp_table": [
         {
             "chassis_id": "AA:BB:CC:DD:EE:FF",
@@ -53,6 +59,7 @@ class CollectTests(unittest.TestCase):
         self.assertAlmostEqual(device.ports[0].poe_power, 6.5)
         self.assertEqual(device.uplink.parent_mac, "aa:bb:cc:00:00:01")
         self.assertEqual(device.uplink.port_idx, 2)
+        self.assertEqual(device.uplink.remote_port, 9)
         self.assertEqual(device.lldp[0].mac, "aa:bb:cc:dd:ee:ff")
         self.assertEqual(device.lldp[0].local_port, 1)
 

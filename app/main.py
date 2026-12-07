@@ -3,20 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
+import logging
 import secrets
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 from urllib.parse import urlparse
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from app import __version__, drawio, layout, preview
+from app import __version__, auth, drawio, layout, preview, versions
 from app import graph as graph_mod
 from app.config import Settings, get_settings
 from app.controllers.base import AuthRequired, ControllerError, ControllerStatus
@@ -24,6 +26,8 @@ from app.controllers.factory import build_controller
 from app.controllers.legacy import LegacyClient
 from app.models import Snapshot
 from app.store import Store
+
+logger = logging.getLogger("unimapper")
 
 BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
@@ -100,16 +104,125 @@ def _frame_sources(settings: Settings) -> str:
     return " ".join(dict.fromkeys(sources))
 
 
+def _app_auth_on(settings: Settings) -> bool:
+    return (settings.app_auth or "").strip().lower() == "local"
+
+
+def _session_from_request(request: Request) -> Optional[auth.Session]:
+    settings: Settings = request.app.state.settings
+    if not _app_auth_on(settings):
+        return None
+    token = request.cookies.get(auth.COOKIE_NAME, "")
+    return auth.resolve_session(
+        request.app.state.store,
+        token,
+        max(60.0, settings.session_hours * 3600.0),
+        max(3600.0, settings.session_max_days * 86400.0),
+    )
+
+
+def current_user(request: Request) -> Optional[auth.User]:
+    if not _app_auth_on(request.app.state.settings):
+        return auth.LOCAL_USER
+    session = _session_from_request(request)
+    return session.user if session else None
+
+
+def require_user(request: Request) -> auth.User:
+    user = current_user(request)
+    if user is None:
+        raise HTTPException(status_code=401, detail="authentication_required")
+    return user
+
+
+def require_csrf(request: Request, user: auth.User = Depends(require_user)) -> auth.User:
+    if not _app_auth_on(request.app.state.settings):
+        return user
+    session = _session_from_request(request)
+    supplied = request.headers.get("x-csrf-token", "")
+    if not session or not supplied or not hmac.compare_digest(supplied, session.csrf):
+        raise HTTPException(status_code=403, detail="csrf_failed")
+    return user
+
+
+def _user_json(user: auth.User) -> dict:
+    return {
+        "id": user.id,
+        "username": user.username,
+        "role": user.role,
+        "is_admin": user.is_admin,
+        "can_edit": user.can_edit,
+    }
+
+
+def _session_json(session: auth.Session) -> dict:
+    return {
+        "app_auth": "local",
+        "authenticated": True,
+        "setup_required": False,
+        "user": _user_json(session.user),
+        "csrf": session.csrf,
+        "expires_at": session.expires_at,
+    }
+
+
+def _secure_cookie(request: Request, settings: Settings) -> bool:
+    mode = (settings.cookie_secure or "auto").strip().lower()
+    if mode in ("1", "true", "yes", "on"):
+        return True
+    if mode in ("0", "false", "no", "off"):
+        return False
+    forwarded = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return request.url.scheme == "https" or forwarded == "https"
+
+
+def _set_session_cookie(response: Response, request: Request, session: auth.Session) -> None:
+    settings: Settings = request.app.state.settings
+    response.set_cookie(
+        auth.COOKIE_NAME,
+        session.token,
+        max_age=max(60, settings.session_hours * 3600),
+        httponly=True,
+        samesite="lax",
+        secure=_secure_cookie(request, settings),
+        path="/",
+    )
+
+
+def _clear_session_cookie(response: Response, request: Request) -> None:
+    settings: Settings = request.app.state.settings
+    response.delete_cookie(
+        auth.COOKIE_NAME,
+        path="/",
+        secure=_secure_cookie(request, settings),
+        httponly=True,
+        samesite="lax",
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
     store = Store(settings.data_dir, settings.secret_key)
+    store.prune_sessions(time.time())
     controller = build_controller(settings, store)
     app.state.settings = settings
     app.state.store = store
     app.state.controller = controller
     app.state.cache = SnapshotCache(settings.snapshot_ttl)
     app.state.auth_throttle = AuthThrottle()
+    app.state.app_login_throttle = AuthThrottle()
+    if not _app_auth_on(settings) and settings.host not in ("127.0.0.1", "localhost", "::1"):
+        logger.warning(
+            "APP_AUTH=off while HOST=%s: anyone who can reach this port can read "
+            "topology and save or delete diagrams.",
+            settings.host,
+        )
+    if _app_auth_on(settings) and store.count_users() == 0:
+        logger.warning(
+            "APP_AUTH=local with no accounts: complete first-run setup at / "
+            "before exposing this service."
+        )
     try:
         yield
     finally:
@@ -125,8 +238,21 @@ app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="stat
 async def security_headers(request: Request, call_next):
     nonce = secrets.token_urlsafe(18)
     request.state.csp_nonce = nonce
-    response = await call_next(request)
     settings = get_settings()
+    too_large = False
+    if request.method in ("POST", "PUT", "PATCH") and request.url.path.startswith("/api/versions"):
+        raw_length = request.headers.get("content-length", "")
+        try:
+            too_large = bool(raw_length) and int(raw_length) > settings.max_version_mb * 1024 * 1024 + 65_536
+        except ValueError:
+            too_large = False
+    if too_large:
+        response = JSONResponse(
+            {"detail": f"Diagram uploads are limited to {settings.max_version_mb} MB."},
+            status_code=413,
+        )
+    else:
+        response = await call_next(request)
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
         f"script-src 'self' 'nonce-{nonce}'; "
@@ -144,6 +270,10 @@ async def security_headers(request: Request, call_next):
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
+    elif request.url.path.startswith("/static/"):
+        # Assets are versioned with ?v=<app version>, but revalidate anyway so
+        # an upgrade never leaves a browser running the previous UI.
+        response.headers["Cache-Control"] = "no-cache"
     if request.url.scheme == "https":
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
@@ -156,6 +286,36 @@ class LoginBody(BaseModel):
 
 class TotpBody(BaseModel):
     code: str = Field(min_length=1, max_length=16)
+
+
+class SetupBody(BaseModel):
+    username: str = Field(
+        min_length=3,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$",
+    )
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class NewUserBody(SetupBody):
+    role: Literal["admin", "editor", "viewer"] = "viewer"
+
+
+class PasswordBody(BaseModel):
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class VersionBody(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    note: str = Field("", max_length=500)
+    xml: str = Field(min_length=1)
+    clients: Literal["all", "wired", "none"] = "wired"
+    hide_offline: bool = True
+    unmanaged: bool = True
+    max_clients: int = Field(60, ge=0, le=500)
+    vlan: Optional[int] = Field(None, ge=1, le=4094)
+    labels: Literal["ports", "speeds", "none"] = "ports"
+    focus: str = Field("", max_length=256)
 
 
 class DiagramParams:
@@ -216,6 +376,10 @@ async def index(request: Request):
         "authMode": settings.auth_mode,
         "controller": settings.resolved_controller_url(),
         "version": __version__,
+        "appAuth": "local" if _app_auth_on(settings) else "off",
+        "passwordMinLength": auth.MIN_PASSWORD_LENGTH,
+        "versionRetention": settings.version_retention,
+        "maxVersionMB": settings.max_version_mb,
     }
     return templates.TemplateResponse(
         request=request,
@@ -224,8 +388,114 @@ async def index(request: Request):
     )
 
 
+def _login_throttle_keys(request: Request, username: str) -> tuple[AuthThrottle, tuple[str, str]]:
+    throttle: AuthThrottle = request.app.state.app_login_throttle
+    ip = _client_key(request)
+    keys = (ip, f"{ip}|{(username or '').strip().lower()}")
+    for key in keys:
+        retry = throttle.retry_after(key)
+        if retry:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Too many sign-in attempts. Try again in {retry} seconds.",
+                headers={"Retry-After": str(retry)},
+            )
+    return throttle, keys
+
+
+@app.get("/api/session")
+async def session_info(request: Request):
+    settings: Settings = request.app.state.settings
+    if not _app_auth_on(settings):
+        return {
+            "app_auth": "off",
+            "authenticated": True,
+            "setup_required": False,
+            "user": _user_json(auth.LOCAL_USER),
+            "csrf": "",
+        }
+    session = _session_from_request(request)
+    if session:
+        return _session_json(session)
+    return {
+        "app_auth": "local",
+        "authenticated": False,
+        "setup_required": request.app.state.store.count_users() == 0,
+        "user": None,
+        "csrf": "",
+    }
+
+
+@app.post("/api/setup")
+async def setup(request: Request, body: SetupBody):
+    settings: Settings = request.app.state.settings
+    if not _app_auth_on(settings):
+        raise HTTPException(status_code=400, detail="Local sign-in is disabled (APP_AUTH=off).")
+    try:
+        auth.validate_password(body.password)
+    except auth.AuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    store: Store = request.app.state.store
+    try:
+        password_hash = await asyncio.to_thread(auth.hash_password, body.password)
+        record = store.create_first_admin(body.username.strip(), password_hash)
+    except ValueError as exc:
+        code = str(exc)
+        if code == "setup_complete":
+            raise HTTPException(status_code=409, detail="Setup is already complete. Sign in instead.") from exc
+        raise HTTPException(status_code=409, detail="That username is already taken.") from exc
+    user = auth.User(id=int(record["id"]), username=record["username"], role=record["role"])
+    session = auth.start_session(
+        store,
+        user,
+        settings.session_hours * 3600.0,
+        settings.session_max_days * 86400.0,
+        request.headers.get("user-agent", ""),
+    )
+    response = JSONResponse(_session_json(session), status_code=201)
+    _set_session_cookie(response, request, session)
+    logger.info("Created first administrator account %r", user.username)
+    return response
+
+
+@app.post("/api/login")
+async def app_login(request: Request, body: LoginBody):
+    settings: Settings = request.app.state.settings
+    if not _app_auth_on(settings):
+        raise HTTPException(status_code=400, detail="Local sign-in is disabled (APP_AUTH=off).")
+    throttle, keys = _login_throttle_keys(request, body.username)
+    store: Store = request.app.state.store
+    user = await asyncio.to_thread(auth.authenticate, store, body.username, body.password)
+    if not user:
+        for key in keys:
+            throttle.fail(key)
+        raise HTTPException(status_code=401, detail="Invalid username or password.")
+    for key in keys:
+        throttle.reset(key)
+    session = auth.start_session(
+        store,
+        user,
+        settings.session_hours * 3600.0,
+        settings.session_max_days * 86400.0,
+        request.headers.get("user-agent", ""),
+    )
+    response = JSONResponse(_session_json(session))
+    _set_session_cookie(response, request, session)
+    return response
+
+
+@app.post("/api/logout")
+async def app_logout(request: Request, user: auth.User = Depends(require_user)):
+    session = _session_from_request(request)
+    if session:
+        auth.end_session(request.app.state.store, session.token)
+    response = JSONResponse({"ok": True})
+    _clear_session_cookie(response, request)
+    return response
+
+
 @app.get("/api/status")
-async def status(request: Request):
+async def status(request: Request, user: auth.User = Depends(require_user)):
     settings: Settings = request.app.state.settings
     controller = request.app.state.controller
     try:
@@ -244,6 +514,9 @@ async def status(request: Request):
         "detail": state.detail,
         "drawio_url": settings.drawio_url,
         "embed": settings.drawio_embed,
+        "app_auth": settings.app_auth,
+        "user": _user_json(user),
+        "can_manage_users": user.is_admin,
     }
 
 
@@ -261,7 +534,7 @@ def _auth_throttle(request: Request) -> tuple[AuthThrottle, str]:
 
 
 @app.post("/api/auth/login")
-async def login(request: Request, body: LoginBody):
+async def login(request: Request, body: LoginBody, _user: auth.User = Depends(require_csrf)):
     controller = request.app.state.controller
     if not isinstance(controller, LegacyClient):
         raise HTTPException(status_code=400, detail="Login is only used when AUTH_MODE=local.")
@@ -276,7 +549,7 @@ async def login(request: Request, body: LoginBody):
 
 
 @app.post("/api/auth/totp")
-async def submit_totp(request: Request, body: TotpBody):
+async def submit_totp(request: Request, body: TotpBody, _user: auth.User = Depends(require_csrf)):
     controller = request.app.state.controller
     if not isinstance(controller, LegacyClient):
         raise HTTPException(status_code=400, detail="Login is only used when AUTH_MODE=local.")
@@ -291,7 +564,12 @@ async def submit_totp(request: Request, body: TotpBody):
 
 
 @app.get("/api/diagram")
-async def diagram(request: Request, params: DiagramParams = Depends(), refresh: bool = Query(False)):
+async def diagram(
+    request: Request,
+    params: DiagramParams = Depends(),
+    refresh: bool = Query(False),
+    _user: auth.User = Depends(require_user),
+):
     snapshot = await _get_snapshot(request, force=refresh)
     graph, xml = _render(request, snapshot, params)
     return {
@@ -301,12 +579,19 @@ async def diagram(request: Request, params: DiagramParams = Depends(), refresh: 
         "width": round(graph.width),
         "height": round(graph.height),
         "site": snapshot.site_name,
+        "site_id": snapshot.site,
         "generated_at": snapshot.generated_at.isoformat(),
+        "revision": versions.snapshot_revision(snapshot),
     }
 
 
 @app.get("/api/diagram.drawio")
-async def download(request: Request, params: DiagramParams = Depends(), refresh: bool = Query(False)):
+async def download(
+    request: Request,
+    params: DiagramParams = Depends(),
+    refresh: bool = Query(False),
+    _user: auth.User = Depends(require_user),
+):
     snapshot = await _get_snapshot(request, force=refresh)
     _graph, xml = _render(request, snapshot, params)
     filename = _filename(snapshot.site_name or snapshot.site)
@@ -318,7 +603,12 @@ async def download(request: Request, params: DiagramParams = Depends(), refresh:
 
 
 @app.get("/api/preview.svg")
-async def preview_svg(request: Request, params: DiagramParams = Depends(), refresh: bool = Query(False)):
+async def preview_svg(
+    request: Request,
+    params: DiagramParams = Depends(),
+    refresh: bool = Query(False),
+    _user: auth.User = Depends(require_user),
+):
     snapshot = await _get_snapshot(request, force=refresh)
     graph, _xml = _render(request, snapshot, params)
     return Response(
@@ -326,6 +616,254 @@ async def preview_svg(request: Request, params: DiagramParams = Depends(), refre
         media_type="image/svg+xml",
         headers={"Cache-Control": "no-store"},
     )
+
+
+# -- local accounts ----------------------------------------------------
+
+
+def _require_admin(user: auth.User) -> None:
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="Administrator role required.")
+
+
+def _require_editor(user: auth.User) -> None:
+    if not user.can_edit:
+        raise HTTPException(status_code=403, detail="Editor role required.")
+
+
+def _require_local_auth(settings: Settings) -> None:
+    if not _app_auth_on(settings):
+        raise HTTPException(status_code=400, detail="APP_AUTH=off does not use local accounts.")
+
+
+def _public_user(record: dict) -> dict:
+    return {
+        "id": int(record["id"]),
+        "username": record["username"],
+        "role": record["role"],
+        "created_at": versions.iso_from_epoch(record.get("created_at")),
+        "updated_at": versions.iso_from_epoch(record.get("updated_at")),
+    }
+
+
+@app.get("/api/users")
+async def list_app_users(request: Request, user: auth.User = Depends(require_user)):
+    settings: Settings = request.app.state.settings
+    _require_local_auth(settings)
+    _require_admin(user)
+    return {"users": [_public_user(record) for record in request.app.state.store.list_users()]}
+
+
+@app.post("/api/users", status_code=201)
+async def create_app_user(
+    request: Request,
+    body: NewUserBody,
+    user: auth.User = Depends(require_csrf),
+):
+    settings: Settings = request.app.state.settings
+    _require_local_auth(settings)
+    _require_admin(user)
+    try:
+        created = await asyncio.to_thread(
+            auth.create_user,
+            request.app.state.store,
+            body.username,
+            body.password,
+            body.role,
+        )
+    except auth.AuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValueError as exc:
+        if str(exc) == "username_taken":
+            raise HTTPException(status_code=409, detail="That username is already taken.") from exc
+        raise HTTPException(status_code=400, detail="Could not create the account.") from exc
+    return {"user": _user_json(created)}
+
+
+@app.post("/api/users/{user_id}/password")
+async def reset_app_password(
+    request: Request,
+    user_id: int,
+    body: PasswordBody,
+    user: auth.User = Depends(require_csrf),
+):
+    settings: Settings = request.app.state.settings
+    _require_local_auth(settings)
+    _require_admin(user)
+    store: Store = request.app.state.store
+    target = store.get_user(user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="Account not found.")
+    try:
+        auth.validate_password(body.password)
+    except auth.AuthError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    password_hash = await asyncio.to_thread(auth.hash_password, body.password)
+    store.set_user_password(user_id, password_hash)
+    if user_id != user.id:
+        store.delete_sessions_for_user(user_id)
+    return {"ok": True, "user": _public_user(store.get_user(user_id) or target)}
+
+
+@app.delete("/api/users/{user_id}")
+async def delete_app_user(
+    request: Request,
+    user_id: int,
+    user: auth.User = Depends(require_csrf),
+):
+    settings: Settings = request.app.state.settings
+    _require_local_auth(settings)
+    _require_admin(user)
+    try:
+        deleted = request.app.state.store.delete_user(user_id, acting_user_id=user.id)
+    except ValueError as exc:
+        if str(exc) == "cannot_delete_self":
+            raise HTTPException(status_code=400, detail="You cannot delete your own account.") from exc
+        raise HTTPException(
+            status_code=400,
+            detail="The last administrator cannot be deleted. Create another admin first.",
+        ) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Account not found.")
+    return {"ok": True}
+
+
+# -- diagram versions --------------------------------------------------
+
+
+def _filters_from_version(body: VersionBody) -> graph_mod.Filters:
+    return graph_mod.Filters(
+        clients=body.clients,
+        hide_offline=body.hide_offline,
+        unmanaged=body.unmanaged,
+        max_clients=body.max_clients,
+        vlan=body.vlan,
+        labels=body.labels,
+        focus=body.focus,
+    )
+
+
+def _summary(row: dict) -> dict:
+    data = dict(row)
+    data.pop("xml", None)
+    data["created_at_iso"] = versions.iso_from_epoch(data.get("created_at"))
+    return data
+
+
+async def _snapshot_optional(request: Request) -> Optional[Snapshot]:
+    try:
+        return await _get_snapshot(request)
+    except HTTPException:
+        return None
+
+
+@app.get("/api/versions")
+async def list_versions(
+    request: Request,
+    params: DiagramParams = Depends(),
+    site: str = Query("", max_length=128),
+    user: auth.User = Depends(require_user),
+):
+    snapshot = await _snapshot_optional(request)
+    effective_site = snapshot.site if snapshot else (site.strip() or None)
+    rows = request.app.state.store.list_versions(effective_site)
+    current_scope = versions.scope_key(params.filters)
+    current_revision = versions.snapshot_revision(snapshot) if snapshot else None
+    items = versions.annotate([_summary(row) for row in rows], current_scope, current_revision)
+    return {
+        "site": effective_site or "",
+        "versions": items,
+        "current_scope": current_scope,
+        "current_scope_label": versions.scope_label(params.filters),
+        "current_revision": current_revision,
+        "topology_at": snapshot.generated_at.isoformat() if snapshot else None,
+        "can_edit": user.can_edit,
+        "retention": request.app.state.settings.version_retention,
+    }
+
+
+@app.post("/api/versions", status_code=201)
+async def save_version(
+    request: Request,
+    body: VersionBody,
+    user: auth.User = Depends(require_csrf),
+):
+    settings: Settings = request.app.state.settings
+    _require_editor(user)
+    try:
+        versions.validate_drawio_xml(body.xml, settings.max_version_mb * 1024 * 1024)
+    except versions.InvalidDiagram as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    name = versions.version_name(body.name)
+    if not name:
+        raise HTTPException(status_code=400, detail="Give the saved diagram a name.")
+    note = "".join(ch for ch in (body.note or "") if ch.isprintable()).strip()[:500]
+    snapshot = await _get_snapshot(request)
+    filters = _filters_from_version(body)
+    scope = versions.scope_key(filters)
+    record = {
+        "id": secrets.token_hex(16),
+        "site": snapshot.site,
+        "site_name": snapshot.site_name,
+        "scope": scope,
+        "scope_label": versions.scope_label(filters),
+        "name": name,
+        "note": note,
+        "xml": body.xml,
+        "revision": versions.snapshot_revision(snapshot),
+        "topology_at": snapshot.generated_at.isoformat(),
+        "created_at": time.time(),
+        "created_by": user.id if user.id else None,
+        "created_by_name": user.username,
+    }
+    saved = request.app.state.store.save_version(record)
+    pruned = request.app.state.store.prune_versions(
+        snapshot.site, scope, settings.version_retention
+    )
+    return {"version": _summary(saved), "pruned": pruned}
+
+
+@app.get("/api/versions/{version_id}.drawio")
+async def download_version(
+    request: Request,
+    version_id: str,
+    _user: auth.User = Depends(require_user),
+):
+    row = request.app.state.store.get_version(version_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Version not found.")
+    filename = versions.download_name(row["name"])
+    return Response(
+        content=row["xml"],
+        media_type="application/xml; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/api/versions/{version_id}")
+async def get_version(
+    request: Request,
+    version_id: str,
+    _user: auth.User = Depends(require_user),
+):
+    row = request.app.state.store.get_version(version_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Version not found.")
+    data = _summary(row)
+    data["xml"] = row["xml"]
+    return data
+
+
+@app.delete("/api/versions/{version_id}")
+async def delete_version(
+    request: Request,
+    version_id: str,
+    user: auth.User = Depends(require_csrf),
+):
+    _require_editor(user)
+    if not request.app.state.store.delete_version(version_id):
+        raise HTTPException(status_code=404, detail="Version not found.")
+    return {"ok": True}
 
 
 @app.get("/api/health")

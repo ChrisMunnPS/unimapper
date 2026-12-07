@@ -110,7 +110,7 @@ def demo_snapshot() -> Snapshot:
             poe={1, 5, 6, 7, 12},
             sfp={25, 26},
         ),
-        uplink=Uplink(parent_mac=UDM, port_idx=1, speed=2500, media="GE"),
+        uplink=Uplink(parent_mac=UDM, port_idx=1, remote_port=1, speed=2500, media="GE"),
         lldp=[
             LldpNeighbor(
                 mac="aa:bb:cc:00:11:22",
@@ -128,7 +128,7 @@ def demo_snapshot() -> Snapshot:
         "usw",
         "10.0.0.3",
         ports=_ports(8, up={1, 3, 4}, poe={1, 3}, vlan=20, network_id="net-iot"),
-        uplink=Uplink(parent_mac=UDM, port_idx=2, speed=1000, media="GE"),
+        uplink=Uplink(parent_mac=UDM, port_idx=1, remote_port=2, speed=1000, media="GE"),
         tags=["office"],
     )
     flex = _device(
@@ -138,7 +138,7 @@ def demo_snapshot() -> Snapshot:
         "usw",
         "10.0.0.12",
         ports=_ports(5, up={1, 2}, poe={2}, vlan=20, network_id="net-iot"),
-        uplink=Uplink(parent_mac=SW_A, port_idx=12, speed=1000, media="GE"),
+        uplink=Uplink(parent_mac=SW_A, port_idx=1, remote_port=12, speed=1000, media="GE"),
         tags=["attic"],
     )
     ap1 = _device(
@@ -148,7 +148,7 @@ def demo_snapshot() -> Snapshot:
         "uap",
         "10.0.0.4",
         ports=_ports(1, up={1}, speed=2500),
-        uplink=Uplink(parent_mac=SW_A, port_idx=5, speed=2500, media="GE"),
+        uplink=Uplink(parent_mac=SW_A, port_idx=1, remote_port=5, speed=2500, media="GE"),
         tags=["lobby"],
     )
     ap2 = _device(
@@ -158,7 +158,7 @@ def demo_snapshot() -> Snapshot:
         "uap",
         "10.0.0.5",
         ports=_ports(1, up={1}),
-        uplink=Uplink(parent_mac=SW_A, port_idx=6, speed=1000, media="GE"),
+        uplink=Uplink(parent_mac=SW_A, port_idx=1, remote_port=6, speed=1000, media="GE"),
         tags=["office"],
     )
     ap3 = _device(
@@ -168,7 +168,7 @@ def demo_snapshot() -> Snapshot:
         "uap",
         "10.0.0.6",
         ports=_ports(1, up={1}),
-        uplink=Uplink(parent_mac=SW_FLEX, port_idx=2, speed=1000, media="GE"),
+        uplink=Uplink(parent_mac=SW_FLEX, port_idx=1, remote_port=2, speed=1000, media="GE"),
         tags=["attic"],
     )
     ap4 = _device(
@@ -178,7 +178,7 @@ def demo_snapshot() -> Snapshot:
         "uap",
         "10.0.0.7",
         ports=_ports(1, up={1}, speed=2500),
-        uplink=Uplink(parent_mac=SW_B, port_idx=3, speed=1000, media="GE"),
+        uplink=Uplink(parent_mac=SW_B, port_idx=1, remote_port=3, speed=1000, media="GE"),
         tags=["guest"],
     )
     pdu = _device(
@@ -188,7 +188,7 @@ def demo_snapshot() -> Snapshot:
         "usp",
         "10.0.0.8",
         ports=_ports(8, up={1, 2, 3, 4, 5}, vlan=1),
-        uplink=Uplink(parent_mac=SW_A, port_idx=13, speed=1000, media="GE"),
+        uplink=Uplink(parent_mac=SW_A, port_idx=1, remote_port=13, speed=1000, media="GE"),
         tags=["rack"],
     )
 

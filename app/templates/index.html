@@ -7,8 +7,8 @@
   <meta name="theme-color" content="#eef2f7">
   <title>UniMapper · UniFi topology for draw.io</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-  <script src="/static/theme.js"></script>
-  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/theme.js?v={{ config.version }}"></script>
+  <link rel="stylesheet" href="/static/styles.css?v={{ config.version }}">
 </head>
 <body>
   <header class="topbar">
@@ -27,6 +27,10 @@
     </div>
     <div class="topbar-right">
       <span id="statusPill" class="pill">Connecting…</span>
+      <button id="accountBtn" class="account-btn hidden" type="button" aria-haspopup="dialog" title="Account">
+        <span id="accountInitial" class="avatar">U</span>
+        <span id="accountLabel" class="account-label">Account</span>
+      </button>
       <button id="themeToggle" class="icon-btn" type="button" aria-label="Switch to dark theme" aria-pressed="false" title="Switch to dark theme">
         <svg class="theme-icon icon-moon" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M20.4 14.2A8.5 8.5 0 0 1 9.8 3.6 8.5 8.5 0 1 0 20.4 14.2Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
@@ -108,11 +112,29 @@
         <button id="exportPngBtn" class="btn" type="button">Export PNG from draw.io</button>
         <button id="fitBtn" class="btn" type="button">Fit to view</button>
       </section>
+
+      <section id="savedPanel" class="panel hidden">
+        <div class="panel-head">
+          <h2>Saved diagrams</h2>
+          <span id="savedScope" class="scope-badge" title=""></span>
+        </div>
+        <button id="saveVersionBtn" class="btn primary" type="button">Save current diagram</button>
+        <label id="uploadLabel" class="btn upload-btn" for="uploadDrawio">
+          Upload edited .drawio
+          <input id="uploadDrawio" type="file" accept=".drawio,.xml,application/xml" hidden>
+        </label>
+        <p id="savedHint" class="hint">Saves keep the edited draw.io XML and the topology it came from.</p>
+        <p id="savedError" class="error"></p>
+        <ul id="versionList" class="version-list"></ul>
+      </section>
     </aside>
 
     <main class="canvas">
       <div class="canvas-head">
-        <div id="stats" class="stats">No diagram yet</div>
+        <div class="canvas-head-main">
+          <div id="stats" class="stats">No diagram yet</div>
+          <button id="viewingBadge" class="view-badge hidden" type="button" title="Back to the current topology"></button>
+        </div>
         <div id="warnings" class="warnings"></div>
       </div>
       <div class="frame-wrap">
@@ -155,7 +177,136 @@
     </form>
   </dialog>
 
+  <dialog id="appLoginDialog" class="dialog">
+    <form id="appLoginForm">
+      <h2>Sign in to UniMapper</h2>
+      <p class="hint">Use a local account created by an administrator.</p>
+      <label class="field">
+        <span>Username</span>
+        <input id="appUsername" autocomplete="username" required>
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input id="appPassword" type="password" autocomplete="current-password" required>
+      </label>
+      <p id="appLoginError" class="error"></p>
+      <div class="dialog-actions">
+        <button id="appLoginCancel" class="btn ghost" type="button">Cancel</button>
+        <button id="appLoginSubmit" class="btn primary" type="submit">Sign in</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="setupDialog" class="dialog">
+    <form id="setupForm">
+      <h2>Create the first administrator</h2>
+      <p class="hint">This account manages local users and saved diagrams. Complete setup before exposing UniMapper beyond localhost.</p>
+      <label class="field">
+        <span>Username</span>
+        <input id="setupUsername" autocomplete="username" required>
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input id="setupPassword" type="password" autocomplete="new-password" minlength="12" required>
+      </label>
+      <label class="field">
+        <span>Confirm password</span>
+        <input id="setupConfirm" type="password" autocomplete="new-password" minlength="12" required>
+      </label>
+      <p id="setupError" class="error"></p>
+      <div class="dialog-actions">
+        <button id="setupSubmit" class="btn primary" type="submit">Create account</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="saveDialog" class="dialog">
+    <form id="saveForm">
+      <h2>Save diagram version</h2>
+      <p id="saveSummary" class="hint"></p>
+      <label class="field">
+        <span>Name</span>
+        <input id="saveName" maxlength="120" required>
+      </label>
+      <label class="field">
+        <span>Note (optional)</span>
+        <input id="saveNote" maxlength="500" placeholder="e.g. before switch firmware upgrade">
+      </label>
+      <p id="saveError" class="error"></p>
+      <div class="dialog-actions">
+        <button id="saveCancel" class="btn ghost" type="button">Cancel</button>
+        <button id="saveSubmit" class="btn primary" type="submit">Save version</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="accountDialog" class="dialog wide">
+    <div class="dialog-body">
+      <h2>Account</h2>
+      <p id="accountMeta" class="hint"></p>
+      <div id="userAdmin" class="hidden">
+        <h3>Local accounts</h3>
+        <form id="createUserForm" class="inline-form" autocomplete="off">
+          <div class="field-row">
+            <label class="field">
+              <span>Username</span>
+              <input id="newUsername" maxlength="64" autocomplete="off" required>
+            </label>
+            <label class="field">
+              <span>Role</span>
+              <select id="newRole">
+                <option value="viewer" selected>Viewer</option>
+                <option value="editor">Editor</option>
+                <option value="admin">Administrator</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span>Password</span>
+            <input id="newUserPassword" type="password" minlength="12" autocomplete="new-password" required>
+          </label>
+          <p id="userError" class="error"></p>
+          <button id="createUserBtn" class="btn" type="submit">Add account</button>
+        </form>
+        <ul id="userList" class="user-list"></ul>
+      </div>
+      <div class="dialog-actions">
+        <button id="accountClose" class="btn ghost" type="button">Close</button>
+        <button id="logoutBtn" class="btn" type="button">Sign out</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="passwordDialog" class="dialog">
+    <form id="passwordForm">
+      <h2>Reset password</h2>
+      <p id="passwordFor" class="hint"></p>
+      <label class="field">
+        <span>New password</span>
+        <input id="newPassword" type="password" minlength="12" autocomplete="new-password" required>
+      </label>
+      <p id="passwordError" class="error"></p>
+      <div class="dialog-actions">
+        <button id="passwordCancel" class="btn ghost" type="button">Cancel</button>
+        <button id="passwordSubmit" class="btn primary" type="submit">Reset password</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirmDialog" class="dialog">
+    <div class="dialog-body">
+      <h2 id="confirmTitle">Are you sure?</h2>
+      <p id="confirmMessage" class="hint"></p>
+      <div class="dialog-actions">
+        <button id="confirmCancel" class="btn ghost" type="button">Cancel</button>
+        <button id="confirmOk" class="btn danger" type="button">Delete</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
   <script id="config" type="application/json" nonce="{{ nonce }}">{{ config | tojson }}</script>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v={{ config.version }}"></script>
 </body>
 </html>

@@ -9,6 +9,7 @@ from app.controllers.demo import demo_snapshot
 from app.drawio import emit_drawio
 from app.graph import INTERNET_ID, Filters, build_graph
 from app.layout import layout_graph
+from app.models import LldpNeighbor
 from app.preview import emit_svg
 
 
@@ -48,6 +49,31 @@ class GraphTests(unittest.TestCase):
     def test_labels_none_removes_edge_labels(self):
         graph = build(labels="none")
         self.assertTrue(all(e.label == "" for e in graph.edges))
+
+    def test_device_uplinks_use_the_parent_port(self):
+        graph = build(clients="none")
+        nodes = {node.label: node for node in graph.nodes}
+        edges = {(edge.source, edge.target): edge for edge in graph.edges}
+        switch_edge = edges[(nodes["UDM-Pro"].id, nodes["SW-Core"].id)]
+        self.assertEqual(switch_edge.source_port, 1)
+        self.assertEqual(switch_edge.target_port, 1)
+        ap_edge = edges[(nodes["SW-Core"].id, nodes["AP-Lobby"].id)]
+        self.assertEqual(ap_edge.source_port, 5)
+        self.assertEqual(ap_edge.target_port, 1)
+
+    def test_uplink_falls_back_to_parent_lldp_port(self):
+        snapshot = demo_snapshot()
+        parent = next(device for device in snapshot.devices if device.name == "SW-Core")
+        child = next(device for device in snapshot.devices if device.name == "AP-Lobby")
+        child.uplink.remote_port = None
+        parent.lldp.append(
+            LldpNeighbor(mac=child.mac, name=child.name, port="gi7", local_port=7)
+        )
+        graph = build_graph(snapshot, Filters(clients="none"))
+        nodes = {node.label: node for node in graph.nodes}
+        edges = {(edge.source, edge.target): edge for edge in graph.edges}
+        ap_edge = edges[(nodes["SW-Core"].id, nodes["AP-Lobby"].id)]
+        self.assertEqual(ap_edge.source_port, 7)
 
 
 class LayoutTests(unittest.TestCase):

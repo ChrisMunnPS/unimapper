@@ -324,11 +324,13 @@ def _anchors(source: Node, target: Node, edge: Edge) -> tuple[float, float, floa
         if dx >= 0:
             return 1.0, 0.5, 0.0, 0.5
         return 0.0, 0.5, 1.0, 0.5
+    # Both ends carry their own port index: switches/routers use the parent's
+    # remote port, clients use the switch port, and LLDP uses the local port.
+    sx = _port_fraction(source, edge.source_port)
+    tx = _port_fraction(target, edge.target_port)
     if dy >= 0:
-        sx = _port_fraction(source, edge.source_port) if edge.source == source.id else 0.5
-        return sx, 1.0, 0.5, 0.0
-    sx = _port_fraction(source, edge.target_port) if edge.source != source.id else 0.5
-    return sx, 0.0, 0.5, 1.0
+        return sx, 1.0, tx, 0.0
+    return sx, 0.0, tx, 1.0
 
 
 def _port_fraction(node: Node, idx: int | None) -> float:

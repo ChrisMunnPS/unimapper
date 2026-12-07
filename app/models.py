@@ -29,7 +29,10 @@ class Port:
 @dataclass
 class Uplink:
     parent_mac: str = ""
+    # Local port on this device (the child end of the cable).
     port_idx: Optional[int] = None
+    # Port on the parent device, from `uplink_remote_port` or parent LLDP.
+    remote_port: Optional[int] = None
     type: str = "wired"  # wired | wireless
     speed: int = 0
     media: str = ""

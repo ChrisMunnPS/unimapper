@@ -118,8 +118,8 @@ def _uplink_label(dev: Device, parent: Device, labels: str, uplink_type: str, rs
         return "Wireless" + (f" · {rssi} dBm" if rssi is not None else "")
     if labels == "none":
         return ""
-    idx = dev.uplink.port_idx if dev.uplink else None
-    port = _port(parent, idx)
+    idx = dev.uplink.remote_port if dev.uplink else None
+    port = _port(parent, idx) if idx else None
     parts: list[str] = []
     if labels == "ports" and idx:
         parts.append(f"Port {idx}")
@@ -181,7 +181,15 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
         if not parent_node:
             continue
         uplink_type = "wireless" if uplink.type == "wireless" else "wired"
-        parent_port = _port(parent, uplink.port_idx)
+        # `port_idx` is the child's local port. The parent side comes from the
+        # controller as `uplink_remote_port`, or from the parent's LLDP table.
+        remote_idx = uplink.remote_port
+        if not remote_idx:
+            for neighbor in parent.lldp:
+                if neighbor.mac and neighbor.mac.lower() == dev.mac.lower() and neighbor.local_port:
+                    remote_idx = neighbor.local_port
+                    break
+        parent_port = _port(parent, remote_idx) if remote_idx else None
         if uplink_type == "wireless":
             kind = "wireless"
         elif parent_port and (
@@ -194,12 +202,13 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
             kind = "copper"
         edges.append(
             Edge(
-                id=_edge_id(parent.mac, dev.mac, uplink.port_idx, kind),
+                id=_edge_id(parent.mac, dev.mac, remote_idx or uplink.port_idx, kind),
                 source=parent_node.id,
                 target=node.id,
                 label=_uplink_label(dev, parent, filters.labels, uplink_type, uplink.rssi),
                 kind=kind,
-                source_port=uplink.port_idx,
+                source_port=remote_idx,
+                target_port=uplink.port_idx,
             )
         )
 

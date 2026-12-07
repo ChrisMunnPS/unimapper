@@ -85,16 +85,16 @@ def _edge_svg(source: Node, target: Node, edge: Edge, palette: dict) -> str:
     elif target.y >= source.y:
         x1 = source.x + source.width * _fraction(source, edge.source_port)
         y1 = source.bottom
-        x2 = target.x + target.width / 2
+        x2 = target.x + target.width * _fraction(target, edge.target_port)
         if source.kind == "internet" and target.kind == "gateway":
             x2 = target.x + panels.GATEWAY_WAN_X + panels.GATEWAY_WAN_WIDTH / 2
         y2 = target.y
         mid = (y1 + y2) / 2
         path = f"M{x1:.1f},{y1:.1f} L{x1:.1f},{mid:.1f} L{x2:.1f},{mid:.1f} L{x2:.1f},{y2:.1f}"
     else:
-        x1 = source.x + source.width / 2
+        x1 = source.x + source.width * _fraction(source, edge.source_port)
         y1 = source.y
-        x2 = target.x + target.width / 2
+        x2 = target.x + target.width * _fraction(target, edge.target_port)
         y2 = target.bottom
         mid = (y1 + y2) / 2
         path = f"M{x1:.1f},{y1:.1f} L{x1:.1f},{mid:.1f} L{x2:.1f},{mid:.1f} L{x2:.1f},{y2:.1f}"

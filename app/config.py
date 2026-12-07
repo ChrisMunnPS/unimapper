@@ -18,7 +18,16 @@ class Settings(BaseSettings):
     port: int = 8000
     data_dir: Path = Path("./data")
 
-    # demo | local | apikey
+    # Application login and saved versions. `local` uses the accounts in the
+    # SQLite store; `off` disables app login (only safe on loopback).
+    app_auth: str = "local"
+    session_hours: int = 12
+    session_max_days: int = 7
+    cookie_secure: str = "auto"  # auto | true | false
+    version_retention: int = 50  # versions kept per site + filter scope
+    max_version_mb: int = 8
+
+    # UniFi controller authentication: demo | local | apikey
     auth_mode: str = "demo"
     controller_url: str = ""
     unifi_site: str = "default"

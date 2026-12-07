@@ -1,4 +1,4 @@
-"""Small encrypted key/value store for controller sessions."""
+"""SQLite store: controller sessions, local accounts and diagram versions."""
 
 from __future__ import annotations
 
@@ -8,10 +8,13 @@ import json
 import os
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
 
 from cryptography.fernet import Fernet, InvalidToken
+
+ROLES = ("admin", "editor", "viewer")
 
 
 def _derive_key(secret: str) -> bytes:
@@ -48,8 +51,60 @@ class Store:
         self._lock = threading.Lock()
         db_path = self.data_dir / "unimapper.sqlite3"
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("pragma foreign_keys = on")
         self._conn.execute(
             "create table if not exists kv (key text primary key, value blob not null, updated real not null)"
+        )
+        self._conn.execute(
+            """
+            create table if not exists users (
+                id integer primary key autoincrement,
+                username text not null unique collate nocase,
+                password_hash text not null,
+                role text not null check (role in ('admin', 'editor', 'viewer')),
+                created_at real not null,
+                updated_at real not null
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            create table if not exists sessions (
+                token_hash text primary key,
+                user_id integer not null references users(id) on delete cascade,
+                csrf text not null,
+                created_at real not null,
+                last_seen real not null,
+                expires_at real not null,
+                user_agent text not null default ''
+            )
+            """
+        )
+        self._conn.execute(
+            """
+            create table if not exists diagram_versions (
+                id text primary key,
+                site text not null,
+                site_name text not null default '',
+                scope text not null,
+                scope_label text not null default '',
+                name text not null,
+                note text not null default '',
+                xml text not null,
+                revision text not null,
+                topology_at text not null default '',
+                created_at real not null,
+                created_by integer references users(id) on delete set null,
+                created_by_name text not null default ''
+            )
+            """
+        )
+        self._conn.execute(
+            "create index if not exists diagram_versions_site on diagram_versions(site, created_at desc)"
+        )
+        self._conn.execute(
+            "create index if not exists diagram_versions_scope on diagram_versions(site, scope, created_at desc)"
         )
         self._conn.commit()
         _restrict(db_path)
@@ -74,8 +129,6 @@ class Store:
         return bytes(row[0]) if row else None
 
     def set(self, key: str, value: bytes) -> None:
-        import time
-
         with self._lock:
             self._conn.execute(
                 "insert into kv(key, value, updated) values(?, ?, ?) "
@@ -100,6 +153,250 @@ class Store:
 
     def set_secret_json(self, key: str, value: Any) -> None:
         self.set(key, self._fernet.encrypt(json.dumps(value).encode("utf-8")))
+
+    # -- local accounts -------------------------------------------------
+
+    @staticmethod
+    def _user(row: sqlite3.Row | None) -> Optional[dict]:
+        return dict(row) if row else None
+
+    def create_user(self, username: str, password_hash: str, role: str) -> dict:
+        if role not in ROLES:
+            raise ValueError("invalid_role")
+        now = time.time()
+        with self._lock:
+            try:
+                cursor = self._conn.execute(
+                    "insert into users(username, password_hash, role, created_at, updated_at) "
+                    "values(?, ?, ?, ?, ?)",
+                    (username, password_hash, role, now, now),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise ValueError("username_taken") from exc
+            self._conn.commit()
+            row = self._conn.execute(
+                "select id, username, role, created_at, updated_at from users where id = ?",
+                (cursor.lastrowid,),
+            ).fetchone()
+        return dict(row)
+
+    def create_first_admin(self, username: str, password_hash: str) -> dict:
+        """Create the initial account, but only while the users table is empty."""
+        now = time.time()
+        with self._lock:
+            if self._conn.execute("select count(*) from users").fetchone()[0] > 0:
+                raise ValueError("setup_complete")
+            try:
+                cursor = self._conn.execute(
+                    "insert into users(username, password_hash, role, created_at, updated_at) "
+                    "values(?, ?, 'admin', ?, ?)",
+                    (username, password_hash, now, now),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise ValueError("username_taken") from exc
+            self._conn.commit()
+            row = self._conn.execute(
+                "select id, username, role, created_at, updated_at from users where id = ?",
+                (cursor.lastrowid,),
+            ).fetchone()
+        return dict(row)
+
+    def get_user_by_username(self, username: str) -> Optional[dict]:
+        with self._lock:
+            row = self._conn.execute(
+                "select id, username, password_hash, role, created_at, updated_at "
+                "from users where username = ? collate nocase",
+                (username,),
+            ).fetchone()
+        return self._user(row)
+
+    def get_user(self, user_id: int) -> Optional[dict]:
+        with self._lock:
+            row = self._conn.execute(
+                "select id, username, role, created_at, updated_at from users where id = ?",
+                (user_id,),
+            ).fetchone()
+        return self._user(row)
+
+    def list_users(self) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "select id, username, role, created_at, updated_at from users order by username collate nocase"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def count_users(self) -> int:
+        with self._lock:
+            row = self._conn.execute("select count(*) from users").fetchone()
+        return int(row[0]) if row else 0
+
+    def count_admins(self) -> int:
+        with self._lock:
+            row = self._conn.execute("select count(*) from users where role = 'admin'").fetchone()
+        return int(row[0]) if row else 0
+
+    def set_user_password(self, user_id: int, password_hash: str) -> bool:
+        with self._lock:
+            cursor = self._conn.execute(
+                "update users set password_hash = ?, updated_at = ? where id = ?",
+                (password_hash, time.time(), user_id),
+            )
+            self._conn.commit()
+        return cursor.rowcount > 0
+
+    def delete_user(self, user_id: int, acting_user_id: Optional[int] = None) -> bool:
+        with self._lock:
+            row = self._conn.execute("select role from users where id = ?", (user_id,)).fetchone()
+            if not row:
+                return False
+            if acting_user_id is not None and int(user_id) == int(acting_user_id):
+                raise ValueError("cannot_delete_self")
+            if row["role"] == "admin":
+                admins = self._conn.execute("select count(*) from users where role = 'admin'").fetchone()[0]
+                if admins <= 1:
+                    raise ValueError("last_admin")
+            self._conn.execute("delete from users where id = ?", (user_id,))
+            self._conn.commit()
+        return True
+
+    # -- app sessions ---------------------------------------------------
+
+    def create_session(
+        self,
+        token_hash: str,
+        user_id: int,
+        csrf: str,
+        created_at: float,
+        expires_at: float,
+        user_agent: str = "",
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                "insert into sessions(token_hash, user_id, csrf, created_at, last_seen, expires_at, user_agent) "
+                "values(?, ?, ?, ?, ?, ?, ?)",
+                (token_hash, user_id, csrf, created_at, created_at, expires_at, user_agent[:200]),
+            )
+            self._conn.commit()
+
+    def get_session(self, token_hash: str) -> Optional[dict]:
+        with self._lock:
+            row = self._conn.execute(
+                "select s.token_hash, s.csrf, s.created_at, s.last_seen, s.expires_at, "
+                "u.id, u.username, u.role "
+                "from sessions s join users u on u.id = s.user_id where s.token_hash = ?",
+                (token_hash,),
+            ).fetchone()
+        return self._user(row)
+
+    def touch_session(self, token_hash: str, last_seen: float, expires_at: float) -> None:
+        with self._lock:
+            self._conn.execute(
+                "update sessions set last_seen = ?, expires_at = ? where token_hash = ?",
+                (last_seen, expires_at, token_hash),
+            )
+            self._conn.commit()
+
+    def delete_session(self, token_hash: str) -> None:
+        with self._lock:
+            self._conn.execute("delete from sessions where token_hash = ?", (token_hash,))
+            self._conn.commit()
+
+    def delete_sessions_for_user(self, user_id: int, keep_token_hash: str = "") -> None:
+        with self._lock:
+            if keep_token_hash:
+                self._conn.execute(
+                    "delete from sessions where user_id = ? and token_hash <> ?",
+                    (user_id, keep_token_hash),
+                )
+            else:
+                self._conn.execute("delete from sessions where user_id = ?", (user_id,))
+            self._conn.commit()
+
+    def prune_sessions(self, now: float) -> int:
+        with self._lock:
+            cursor = self._conn.execute("delete from sessions where expires_at <= ?", (now,))
+            self._conn.commit()
+        return cursor.rowcount
+
+    # -- diagram versions ----------------------------------------------
+
+    def save_version(self, record: dict) -> dict:
+        columns = (
+            "id",
+            "site",
+            "site_name",
+            "scope",
+            "scope_label",
+            "name",
+            "note",
+            "xml",
+            "revision",
+            "topology_at",
+            "created_at",
+            "created_by",
+            "created_by_name",
+        )
+        with self._lock:
+            self._conn.execute(
+                f"insert into diagram_versions({', '.join(columns)}) "
+                f"values({', '.join('?' for _ in columns)})",
+                tuple(record.get(column) for column in columns),
+            )
+            self._conn.commit()
+        summary = self.get_version(record["id"])
+        if summary:
+            summary.pop("xml", None)
+        return summary or {}
+
+    def list_versions(self, site: Optional[str] = None, limit: int = 200) -> list[dict]:
+        query = (
+            "select id, site, site_name, scope, scope_label, name, note, revision, "
+            "topology_at, created_at, created_by, created_by_name, length(xml) as size "
+            "from diagram_versions"
+        )
+        params: tuple = ()
+        if site:
+            query += " where site = ?"
+            params = (site,)
+        query += " order by created_at desc limit ?"
+        with self._lock:
+            rows = self._conn.execute(query, (*params, max(1, int(limit)))).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_version(self, version_id: str) -> Optional[dict]:
+        with self._lock:
+            row = self._conn.execute(
+                "select * from diagram_versions where id = ?", (version_id,)
+            ).fetchone()
+        if not row:
+            return None
+        data = dict(row)
+        data["size"] = len(data.get("xml", "").encode("utf-8"))
+        return data
+
+    def delete_version(self, version_id: str) -> bool:
+        with self._lock:
+            cursor = self._conn.execute("delete from diagram_versions where id = ?", (version_id,))
+            self._conn.commit()
+        return cursor.rowcount > 0
+
+    def prune_versions(self, site: str, scope: str, keep: int) -> int:
+        if keep <= 0:
+            return 0
+        with self._lock:
+            stale = self._conn.execute(
+                "select id from diagram_versions where site = ? and scope = ? "
+                "order by created_at desc limit -1 offset ?",
+                (site, scope, keep),
+            ).fetchall()
+            if not stale:
+                return 0
+            ids = [row["id"] for row in stale]
+            self._conn.execute(
+                f"delete from diagram_versions where id in ({', '.join('?' for _ in ids)})", ids
+            )
+            self._conn.commit()
+        return len(ids)
 
     def close(self) -> None:
         with self._lock:

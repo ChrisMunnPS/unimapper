@@ -109,6 +109,10 @@ def device_from_legacy(raw: dict, net_by_id: dict[str, Network]) -> Device:
         uplink = Uplink(
             parent_mac=str(uplink_raw.get("uplink_mac") or uplink_raw.get("mac") or "").lower(),
             port_idx=as_int(uplink_raw.get("port_idx")) or None,
+            remote_port=as_int(
+                uplink_raw.get("uplink_remote_port") or uplink_raw.get("remote_port")
+            )
+            or None,
             type=uplink_type,
             speed=as_int(uplink_raw.get("speed")),
             media=str(uplink_raw.get("media") or ""),
@@ -235,6 +239,12 @@ def device_from_integration(raw: dict) -> Device:
         uplink = Uplink(
             parent_mac=parent,
             port_idx=as_int(uplink_raw.get("port_idx") or uplink_raw.get("portIdx")) or None,
+            remote_port=as_int(
+                uplink_raw.get("uplinkRemotePort")
+                or uplink_raw.get("remotePort")
+                or uplink_raw.get("uplink_remote_port")
+            )
+            or None,
             type="wireless" if str(uplink_raw.get("type") or "").lower() == "wireless" else "wired",
             speed=mbps(uplink_raw.get("speed")),
         )

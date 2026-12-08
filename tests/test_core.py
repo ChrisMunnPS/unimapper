@@ -50,6 +50,22 @@ class GraphTests(unittest.TestCase):
         graph = build(labels="none")
         self.assertTrue(all(e.label == "" for e in graph.edges))
 
+    def test_ports_move_to_device_and_client_cards(self):
+        graph = build(clients="wired")
+        nodes = {node.label: node for node in graph.nodes}
+        self.assertEqual(nodes["SW-Core"].sublabel, "10.0.0.2 · Port 1")
+        self.assertEqual(nodes["AP-Lobby"].sublabel, "10.0.0.4 · Port 1")
+        self.assertEqual(nodes["cam-front"].sublabel, "10.0.20.21 · Port 2")
+        self.assertTrue(
+            all("Port " not in edge.label for edge in graph.edges if edge.kind != "lldp")
+        )
+
+    def test_ports_can_stay_on_edge_labels(self):
+        graph = build(clients="wired", ports_on_devices=False)
+        nodes = {node.label: node for node in graph.nodes}
+        self.assertEqual(nodes["SW-Core"].sublabel, "10.0.0.2")
+        self.assertTrue(any("Port " in edge.label for edge in graph.edges))
+
     def test_device_uplinks_use_the_parent_port(self):
         graph = build(clients="none")
         nodes = {node.label: node for node in graph.nodes}
@@ -156,6 +172,16 @@ class DrawioTests(unittest.TestCase):
                 self.assertLessEqual(float(geo.get("y")), float(parent_geo.get("height")))
         self.assertGreater(checked, 10)
 
+    def test_card_labels_include_port_numbers(self):
+        graph = build(clients="wired")
+        nodes = {node.label: node for node in graph.nodes}
+        labels = {
+            obj.get("id"): (obj.get("label") or "")
+            for obj in ET.fromstring(emit_drawio(graph)).iter("UserObject")
+        }
+        self.assertIn("10.0.0.2 · Port 1", labels[nodes["SW-Core"].id])
+        self.assertIn("10.0.20.21 · Port 2", labels[nodes["cam-front"].id])
+
 
 class PreviewTests(unittest.TestCase):
     def test_svg_renders(self):
@@ -163,6 +189,7 @@ class PreviewTests(unittest.TestCase):
         svg = emit_svg(graph)
         self.assertTrue(svg.startswith("<svg"))
         self.assertIn("AP-Lobby", svg)
+        self.assertIn("10.0.0.4 · Port 1", svg)
         self.assertIn("</svg>", svg)
 
     def test_svg_dark_theme_uses_dark_canvas(self):

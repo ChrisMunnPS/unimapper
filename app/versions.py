@@ -102,6 +102,7 @@ def scope_key(filters: Filters) -> str:
         "vlan": filters.vlan,
         "labels": filters.labels,
         "focus": (filters.focus or "").strip().lower(),
+        "ports_on_devices": bool(filters.ports_on_devices),
     }
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()[:24]
@@ -118,10 +119,14 @@ def scope_label(filters: Filters) -> str:
         "speeds": "speed labels",
         "none": "no edge labels",
     }.get(filters.labels, "labels")
+    if filters.labels == "ports" and filters.ports_on_devices:
+        labels = "speed + PoE labels"
     parts = [clients]
     if filters.clients != "none" and filters.max_clients:
         parts.append(f"max {filters.max_clients}")
     parts.append(labels)
+    if filters.ports_on_devices:
+        parts.append("ports on cards")
     if filters.hide_offline:
         parts.append("online only")
     else:

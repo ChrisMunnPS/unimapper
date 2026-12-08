@@ -25,6 +25,13 @@
 
   // -- helpers ---------------------------------------------------------
 
+  function syncPortOption() {
+    const onCards = $("portsOnDevices").checked;
+    $("labels").options[0].textContent = onCards
+      ? "Speed + PoE (ports on cards)"
+      : "Port + speed + PoE";
+  }
+
   function filterParams(extra = {}) {
     const params = new URLSearchParams({
       clients: $("clients").value,
@@ -32,6 +39,7 @@
       max_clients: $("maxClients").value || "60",
       hide_offline: String($("hideOffline").checked),
       unmanaged: String($("unmanaged").checked),
+      ports_on_devices: String($("portsOnDevices").checked),
       focus: $("focus").value.trim(),
     });
     const vlan = $("vlan").value.trim();
@@ -48,6 +56,7 @@
       max_clients: Number($("maxClients").value || 60),
       hide_offline: $("hideOffline").checked,
       unmanaged: $("unmanaged").checked,
+      ports_on_devices: $("portsOnDevices").checked,
       focus: $("focus").value.trim(),
       vlan: vlan ? Number(vlan) : null,
     };
@@ -1021,6 +1030,8 @@
       closeDialog("saveDialog");
     });
     $("viewingBadge").addEventListener("click", () => loadDiagram(false));
+    $("portsOnDevices").addEventListener("change", syncPortOption);
+    syncPortOption();
 
     document.querySelectorAll(".filter").forEach((element) => {
       const eventName = element.type === "text" || element.type === "number" ? "input" : "change";

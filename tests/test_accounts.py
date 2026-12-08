@@ -102,6 +102,12 @@ class VersionTests(unittest.TestCase):
         self.assertEqual(versions.scope_key(first), versions.scope_key(second))
         self.assertIn("focus: AP-Lobby", versions.scope_label(first))
 
+    def test_scope_separates_port_placement(self):
+        inline = Filters(ports_on_devices=False)
+        cards = Filters(ports_on_devices=True)
+        self.assertNotEqual(versions.scope_key(inline), versions.scope_key(cards))
+        self.assertIn("ports on cards", versions.scope_label(cards))
+
     def test_revision_ignores_scan_time_but_tracks_topology(self):
         first = demo_snapshot()
         second = demo_snapshot()

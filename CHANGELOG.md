@@ -6,6 +6,21 @@ All notable changes to UniMapper are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-08
+
+### Added
+
+- **Port numbers on device and client cards**: each device shows its uplink
+  port beside its IP, and wired clients show the switch port they use, so large
+  scans keep clear connection lines. Enable or disable it with **Put port
+  numbers on device cards**, the `ports_on_devices` query parameter, or the
+  saved-version scope. Enabled by default.
+
+### Changed
+
+- With ports on cards, edge labels show speed and PoE without repeating the
+  port. Turning the option off restores the previous edge-label layout.
+
 ## [0.3.0] - 2026-12-07
 
 ### Added

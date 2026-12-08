@@ -7,7 +7,7 @@ UniMapper pulls devices, uplinks, port tables, PoE state, LLDP neighbours and cl
 The app ships with a demo site, so it runs before you connect anything. It has a light/dark UI that follows the operating system until you choose a theme, then remembers your choice.
 
 ![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
-![version](https://img.shields.io/badge/version-0.3.0-16a34a)
+![version](https://img.shields.io/badge/version-0.3.1-16a34a)
 
 ## Quick start (demo)
 
@@ -96,7 +96,8 @@ UNIFI_API_KEY=...
 ## Using it
 
 - **Clients** — none, wired only, or all; capped by *Max clients*.
-- **Edge labels** — port number + speed + PoE, speed only, or none.
+- **Edge labels** — speed + PoE (ports on cards), speed only, or none.
+- **Ports on cards** — on by default: each device shows its uplink port next to its IP, and wired clients show their switch port, keeping connection lines clean. Turn it off to put port numbers back on the lines.
 - **VLAN** — filters clients to a VLAN.
 - **Hide offline** — removes offline devices/clients.
 - **LLDP neighbours** — dashed unmanaged nodes for non-UniFi gear.
@@ -222,7 +223,7 @@ tests/
 | `GET /api/preview.svg` | server-rendered preview |
 | `GET /api/health` | liveness |
 
-Diagram query parameters: `clients=all|wired|none`, `labels=ports|speeds|none`, `hide_offline`, `unmanaged`, `max_clients`, `vlan`, `focus`, `refresh`, `theme=light|dark` (preview only).
+Diagram query parameters: `clients=all|wired|none`, `labels=ports|speeds|none`, `ports_on_devices`, `hide_offline`, `unmanaged`, `max_clients`, `vlan`, `focus`, `refresh`, `theme=light|dark` (preview only).
 
 ## Tests
 

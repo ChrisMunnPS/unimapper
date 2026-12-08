@@ -316,6 +316,7 @@ class VersionBody(BaseModel):
     vlan: Optional[int] = Field(None, ge=1, le=4094)
     labels: Literal["ports", "speeds", "none"] = "ports"
     focus: str = Field("", max_length=256)
+    ports_on_devices: bool = True
 
 
 class DiagramParams:
@@ -328,6 +329,7 @@ class DiagramParams:
         vlan: Optional[int] = Query(None),
         labels: str = Query("ports", pattern="^(ports|speeds|none)$"),
         focus: str = Query("", max_length=256),
+        ports_on_devices: bool = Query(True),
         theme: str = Query("light", pattern="^(light|dark)$"),
     ) -> None:
         self.filters = graph_mod.Filters(
@@ -338,6 +340,7 @@ class DiagramParams:
             vlan=vlan,
             labels=labels,
             focus=focus,
+            ports_on_devices=ports_on_devices,
         )
         self.theme = theme
         self.force = False
@@ -740,6 +743,7 @@ def _filters_from_version(body: VersionBody) -> graph_mod.Filters:
         vlan=body.vlan,
         labels=body.labels,
         focus=body.focus,
+        ports_on_devices=body.ports_on_devices,
     )
 
 

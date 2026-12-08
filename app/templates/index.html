@@ -72,11 +72,17 @@
         <label class="field">
           <span>Edge labels</span>
           <select id="labels" class="filter">
-            <option value="ports" selected>Port + speed + PoE</option>
+            <option value="ports" selected>Speed + PoE (ports on cards)</option>
             <option value="speeds">Speed only</option>
             <option value="none">None</option>
           </select>
         </label>
+
+        <label class="check">
+          <input id="portsOnDevices" class="filter" type="checkbox" checked>
+          <span>Put port numbers on device cards</span>
+        </label>
+        <p class="hint">Shows the uplink port next to each device's IP and keeps it off the connection line.</p>
 
         <div class="field-row">
           <label class="field">

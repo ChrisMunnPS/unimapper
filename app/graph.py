@@ -23,6 +23,9 @@ class Filters:
     vlan: Optional[int] = None
     labels: str = "ports"  # ports | speeds | none
     focus: str = ""
+    # Show the attachment port next to the IP on device/client cards, and
+    # keep it off the connection line.
+    ports_on_devices: bool = True
 
     def normalised(self) -> "Filters":
         clients = self.clients if self.clients in ("all", "wired", "none") else "wired"
@@ -35,6 +38,7 @@ class Filters:
             vlan=self.vlan,
             labels=labels,
             focus=(self.focus or "").strip(),
+            ports_on_devices=bool(self.ports_on_devices),
         )
 
 
@@ -70,7 +74,7 @@ def _label_for_device(dev: Device) -> str:
     return dev.name or dev.model_name or dev.mac
 
 
-def _device_node(dev: Device) -> Node:
+def _device_node(dev: Device, ports_on_devices: bool = True) -> Node:
     family = dev.family or catalog.family_for(dev.model, dev.type)
     kind = family if family in ("gateway", "switch", "ap", "pdu", "nvr") else "other"
     if kind == "gateway":
@@ -91,11 +95,22 @@ def _device_node(dev: Device) -> Node:
     else:
         width, height = panels.OTHER_WIDTH, panels.OTHER_HEIGHT
 
+    sublabel = dev.ip or ""
+    if (
+        ports_on_devices
+        and dev.uplink
+        and dev.uplink.type != "wireless"
+        and dev.uplink.port_idx
+    ):
+        # The port on this device that carries its uplink.
+        port = f"Port {dev.uplink.port_idx}"
+        sublabel = f"{sublabel} · {port}" if sublabel else port
+
     return Node(
         id=device_id(dev.mac),
         kind=kind,
         label=_label_for_device(dev),
-        sublabel=dev.ip,
+        sublabel=sublabel,
         width=width,
         height=height,
         mac=dev.mac.lower(),
@@ -113,7 +128,14 @@ def _device_node(dev: Device) -> Node:
     )
 
 
-def _uplink_label(dev: Device, parent: Device, labels: str, uplink_type: str, rssi: Optional[int]) -> str:
+def _uplink_label(
+    dev: Device,
+    parent: Device,
+    labels: str,
+    uplink_type: str,
+    rssi: Optional[int],
+    ports_on_devices: bool = True,
+) -> str:
     if uplink_type == "wireless":
         return "Wireless" + (f" · {rssi} dBm" if rssi is not None else "")
     if labels == "none":
@@ -121,7 +143,7 @@ def _uplink_label(dev: Device, parent: Device, labels: str, uplink_type: str, rs
     idx = dev.uplink.remote_port if dev.uplink else None
     port = _port(parent, idx) if idx else None
     parts: list[str] = []
-    if labels == "ports" and idx:
+    if labels == "ports" and idx and not ports_on_devices:
         parts.append(f"Port {idx}")
     speed = port.speed if port and port.speed else (dev.uplink.speed if dev.uplink else 0)
     if labels in ("ports", "speeds"):
@@ -142,7 +164,7 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
 
     nodes: dict[str, Node] = {}
     for dev in devices:
-        node = _device_node(dev)
+        node = _device_node(dev, filters.ports_on_devices)
         nodes[node.id] = node
 
     edges: list[Edge] = []
@@ -205,7 +227,14 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
                 id=_edge_id(parent.mac, dev.mac, remote_idx or uplink.port_idx, kind),
                 source=parent_node.id,
                 target=node.id,
-                label=_uplink_label(dev, parent, filters.labels, uplink_type, uplink.rssi),
+                label=_uplink_label(
+                    dev,
+                    parent,
+                    filters.labels,
+                    uplink_type,
+                    uplink.rssi,
+                    filters.ports_on_devices,
+                ),
                 kind=kind,
                 source_port=remote_idx,
                 target_port=uplink.port_idx,
@@ -280,14 +309,20 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
             label = ""
         elif edge_kind == "wireless":
             label = f"{client.signal} dBm" if client.signal is not None else "WiFi"
+        elif filters.ports_on_devices:
+            label = ""
         else:
             label = f"Port {client.switch_port}" if client.switch_port else ""
         nid = client_id(client.mac)
+        sublabel = client.ip or ""
+        if filters.ports_on_devices and client.wired and client.switch_port:
+            port = f"Port {client.switch_port}"
+            sublabel = f"{sublabel} · {port}" if sublabel else port
         nodes[nid] = Node(
             id=nid,
             kind="client",
             label=client.hostname or client.mac,
-            sublabel=client.ip,
+            sublabel=sublabel,
             width=panels.CLIENT_WIDTH,
             height=panels.CLIENT_HEIGHT,
             mac=client.mac.lower(),

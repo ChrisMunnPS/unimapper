@@ -368,6 +368,7 @@ code {
 .badge { padding: 2px 6px; border-radius: 999px; font-size: 9.5px; font-weight: 700; white-space: nowrap; }
 .badge.ok { background: var(--ok-bg); color: var(--ok-ink); }
 .badge.warn { background: var(--warn-bg); color: var(--warn-ink); }
+.badge.error { background: var(--danger-bg); color: var(--danger-ink); }
 .badge.muted { background: var(--pill); color: var(--muted); }
 .version-meta { color: var(--muted); font-size: 10.5px; }
 .version-scope { color: var(--muted); font-size: 10.5px; line-height: 1.35; overflow-wrap: anywhere; }
@@ -433,6 +434,116 @@ code {
   transition: background-color .18s ease, border-color .18s ease;
 }
 .frame { width: 100%; height: 100%; border: 0; display: block; background: transparent; }
+
+.report {
+  flex: 1;
+  min-height: 420px;
+  overflow: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.report-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 15px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+.report-heading h2 { margin: 0 0 3px; font-size: 18px; }
+.report-heading .hint { margin: 0; }
+.report-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.report-actions .btn { width: auto; margin: 0; text-decoration: none; }
+.report-body { padding: 18px 20px 28px; max-width: 1200px; margin: 0 auto; }
+.report-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.report-tile {
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border-radius: 10px;
+  padding: 12px 13px;
+}
+.report-tile-label {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+.report-tile-value { display: block; font-size: 22px; margin: 2px 0; }
+.report-tile-hint { display: block; color: var(--muted); font-size: 10.5px; }
+.report-section { margin-top: 24px; }
+.report-section h3 { margin: 0 0 3px; font-size: 15px; }
+.report-section .hint { margin: 0 0 10px; }
+.report-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.report-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.report-table th {
+  position: sticky;
+  top: 0;
+  background: var(--panel-2);
+  color: var(--muted);
+  text-align: left;
+  font-size: 10px;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.report-table th, .report-table td {
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  white-space: nowrap;
+}
+.report-table td:last-child { white-space: normal; }
+.report-table tbody tr:last-child td { border-bottom: 0; }
+.report-table tbody tr:nth-child(even) { background: var(--panel-2); }
+.report-warning-list {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--warn-ink);
+  font-size: 12px;
+  line-height: 1.55;
+}
+body.report-open .canvas-head { display: none; }
+
+@media print {
+  @page { size: A4 landscape; margin: 12mm; }
+  body.report-open { background: #fff; }
+  body.report-open .topbar,
+  body.report-open .sidebar,
+  body.report-open .report-bar,
+  body.report-open .toast,
+  body.report-open .modal { display: none !important; }
+  body.report-open .shell { display: block; }
+  body.report-open .canvas { padding: 0; min-height: 0; }
+  body.report-open .report {
+    border: 0;
+    box-shadow: none;
+    overflow: visible;
+    min-height: 0;
+    background: #fff;
+  }
+  body.report-open .report-body { padding: 0; max-width: none; }
+  body.report-open .report-table-wrap { overflow: visible; border: 0; border-radius: 0; }
+  body.report-open .report-table th { position: static; }
+  body.report-open .report-table th,
+  body.report-open .report-table td { border: 1px solid #cbd5e1; }
+  body.report-open .report-summary { grid-template-columns: repeat(4, 1fr); }
+  body.report-open .report-tile { background: #fff; }
+  body.report-open .report-section h3 { break-after: avoid; }
+  body.report-open tr,
+  body.report-open .report-tile { break-inside: avoid; }
+}
 
 .empty {
   position: absolute;

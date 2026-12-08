@@ -6,6 +6,21 @@ All notable changes to UniMapper are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
+### Added
+
+- **Site report** for support handovers, available to every signed-in role. It
+  summarises health/WAN, networks and VLANs (with DHCP, DNS and domain), Wi-Fi
+  SSIDs, firewall rules and zone policies, device firmware/uplink/PoE and client
+  placement. A short **Support checks** section flags offline devices, open or
+  WEP Wi-Fi, incomplete DHCP ranges and disabled firewall rules.
+- Print/PDF styling, a standalone HTML download and a Markdown download, plus the
+  `/api/report`, `/api/report.html` and `/api/report.md` endpoints.
+- Legacy collection now reads `wlanconf`, `firewallrule`, `firewallgroup`,
+  `firewallzone`, `firewallpolicy` and `stat/health` on a best-effort basis.
+  Integration-API snapshots fill in Wi-Fi and firewall data where available.
+
 ## [0.3.1] - 2026-12-08
 
 ### Added

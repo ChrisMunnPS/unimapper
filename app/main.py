@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from app import __version__, auth, drawio, layout, preview, versions
+from app import __version__, auth, drawio, layout, preview, report, versions
 from app import graph as graph_mod
 from app.config import Settings, get_settings
 from app.controllers.base import AuthRequired, ControllerError, ControllerStatus
@@ -618,6 +618,48 @@ async def preview_svg(
         content=preview.emit_svg(graph, theme=params.theme),
         media_type="image/svg+xml",
         headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/report")
+async def site_report(
+    request: Request,
+    refresh: bool = Query(False),
+    _user: auth.User = Depends(require_user),
+):
+    snapshot = await _get_snapshot(request, force=refresh)
+    return report.build_report(snapshot)
+
+
+@app.get("/api/report.md")
+async def site_report_markdown(
+    request: Request,
+    refresh: bool = Query(False),
+    _user: auth.User = Depends(require_user),
+):
+    snapshot = await _get_snapshot(request, force=refresh)
+    return Response(
+        content=report.to_markdown(report.build_report(snapshot)),
+        media_type="text/markdown; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{report.filename(snapshot, "md")}"'
+        },
+    )
+
+
+@app.get("/api/report.html")
+async def site_report_html(
+    request: Request,
+    refresh: bool = Query(False),
+    _user: auth.User = Depends(require_user),
+):
+    snapshot = await _get_snapshot(request, force=refresh)
+    return Response(
+        content=report.to_html(report.build_report(snapshot)),
+        media_type="text/html; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{report.filename(snapshot, "html")}"'
+        },
     )
 
 

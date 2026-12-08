@@ -98,20 +98,37 @@ class IntegrationClient(ControllerClient):
         if not site:
             return None
         site_id = str(site.get("name") or "default")
-        devices_payload, clients_payload, networks_payload = await asyncio.gather(
+        payloads = await asyncio.gather(
             self._legacy_get(f"/api/s/{site_id}/stat/device"),
             self._legacy_get(f"/api/s/{site_id}/stat/sta"),
             self._legacy_get(f"/api/s/{site_id}/rest/networkconf"),
+            self._legacy_get(f"/api/s/{site_id}/rest/wlanconf"),
+            self._legacy_get(f"/api/s/{site_id}/rest/firewallrule"),
+            self._legacy_get(f"/api/s/{site_id}/rest/firewallgroup"),
+            self._legacy_get(f"/api/s/{site_id}/rest/firewallzone"),
+            self._legacy_get(f"/api/s/{site_id}/rest/firewallpolicy"),
+            self._legacy_get(f"/api/s/{site_id}/stat/health"),
         )
+        devices_payload, clients_payload = payloads[0], payloads[1]
         if not isinstance(devices_payload, dict) or not isinstance(clients_payload, dict):
             return None
         devices_raw = devices_payload.get("data") or []
         clients_raw = clients_payload.get("data") or []
-        networks_raw = networks_payload.get("data") if isinstance(networks_payload, dict) else []
+        extra = [
+            payload.get("data") if isinstance(payload, dict) else []
+            for payload in payloads[2:]
+        ]
+        networks_raw, wlans_raw, rules_raw, groups_raw, zones_raw, policies_raw, health_raw = extra
         networks = collect.networks_from_legacy(networks_raw or [])
         net_by_id = {net.id: net for net in networks}
         devices = [collect.device_from_legacy(raw, net_by_id) for raw in devices_raw]
         clients = [collect.client_from_legacy(raw, net_by_id) for raw in clients_raw]
+        wlans = collect.wlans_from_legacy(wlans_raw or [], net_by_id)
+        group_names = collect.firewall_groups_from_legacy(groups_raw or [])
+        zone_names = collect.firewall_zones_from_legacy(zones_raw or [])
+        firewall_rules = collect.firewall_rules_from_legacy(rules_raw or [], group_names)
+        firewall_rules += collect.firewall_policies_from_legacy(policies_raw or [], zone_names)
+        health = collect.health_from_legacy(health_raw or [])
         warnings: list[str] = []
         if not devices:
             warnings.append("The controller returned no adopted devices.")
@@ -123,6 +140,9 @@ class IntegrationClient(ControllerClient):
             devices=devices,
             clients=clients,
             networks=networks,
+            wlans=wlans,
+            firewall_rules=firewall_rules,
+            health=health,
             controller=self.base,
             mode=self.mode,
             warnings=warnings,
@@ -155,6 +175,29 @@ class IntegrationClient(ControllerClient):
                 )
         except ControllerError:
             pass
+        net_by_id = {net.id: net for net in networks}
+        wlans = []
+        for path in ("/sites/{site}/wifi", "/sites/{site}/wlans"):
+            try:
+                wlans = collect.wlans_from_integration(
+                    await self._list(path.format(site=site_id)), net_by_id
+                )
+                break
+            except ControllerError:
+                continue
+        firewall_rules = []
+        for path in (
+            "/sites/{site}/firewall/rules",
+            "/sites/{site}/firewall/policies",
+            "/sites/{site}/firewallrules",
+        ):
+            try:
+                firewall_rules = collect.firewall_rules_from_integration(
+                    await self._list(path.format(site=site_id))
+                )
+                break
+            except ControllerError:
+                continue
 
         warnings: list[str] = []
         if not devices:
@@ -170,6 +213,8 @@ class IntegrationClient(ControllerClient):
             devices=devices,
             clients=clients,
             networks=networks,
+            wlans=wlans,
+            firewall_rules=firewall_rules,
             controller=self.base,
             mode=self.mode,
             warnings=warnings,

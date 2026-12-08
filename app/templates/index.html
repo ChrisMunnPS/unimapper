@@ -114,6 +114,7 @@
       <section class="panel">
         <h2>Actions</h2>
         <button id="generateBtn" class="btn primary" type="button">Generate diagram</button>
+        <button id="reportBtn" class="btn" type="button">Open site report</button>
         <button id="downloadBtn" class="btn" type="button">Download .drawio</button>
         <button id="exportPngBtn" class="btn" type="button">Export PNG from draw.io</button>
         <button id="fitBtn" class="btn" type="button">Fit to view</button>
@@ -143,7 +144,7 @@
         </div>
         <div id="warnings" class="warnings"></div>
       </div>
-      <div class="frame-wrap">
+      <div id="diagramArea" class="frame-wrap">
         <div id="empty" class="empty">
           <h2>Your network, drawn automatically</h2>
           <p>Generate a diagram to see devices, uplinks, ports and clients in draw.io.</p>
@@ -156,6 +157,23 @@
         </div>
         <div id="errorBox" class="error-box hidden"></div>
       </div>
+
+      <section id="reportView" class="report hidden" aria-label="Site report">
+        <div class="report-bar">
+          <div class="report-heading">
+            <h2 id="reportTitle">Site report</h2>
+            <p id="reportMeta" class="hint"></p>
+          </div>
+          <div class="report-actions">
+            <button id="reportBack" class="btn ghost" type="button">Back to diagram</button>
+            <button id="reportPrint" class="btn ghost" type="button">Print / PDF</button>
+            <a id="reportHtml" class="btn ghost" href="/api/report.html" download>Download HTML</a>
+            <a id="reportMd" class="btn ghost" href="/api/report.md" download>Download Markdown</a>
+          </div>
+        </div>
+        <div id="reportBody" class="report-body"></div>
+        <p id="reportError" class="error"></p>
+      </section>
     </main>
   </div>
 

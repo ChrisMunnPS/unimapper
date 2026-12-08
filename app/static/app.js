@@ -459,6 +459,143 @@
     }
   }
 
+  // -- site report -----------------------------------------------------
+
+  function reportEl(tag, className, text) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    if (text !== undefined) element.textContent = text;
+    return element;
+  }
+
+  function reportTone(value) {
+    const text = String(value || "").toLowerCase();
+    if (["online", "enabled", "ok", "allow"].includes(text)) return "ok";
+    if (["error", "down", "failed"].includes(text)) return "error";
+    if (["offline", "disabled", "warn"].includes(text)) return "warn";
+    return "";
+  }
+
+  function reportTable(section) {
+    const rows = section.rows || [];
+    if (!rows.length) {
+      return reportEl("p", "hint", "No data was returned by the controller.");
+    }
+    const limit = section.id === "clients" ? 300 : rows.length;
+    const visible = rows.slice(0, limit);
+    const wrap = reportEl("div", "report-table-wrap");
+    const table = reportEl("table", "report-table");
+    const thead = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    for (const header of section.headers) {
+      const th = document.createElement("th");
+      th.textContent = header;
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+    const tbody = document.createElement("tbody");
+    const toneColumns = new Set(["State", "Status"]);
+    for (const row of visible) {
+      const tr = document.createElement("tr");
+      row.forEach((value, index) => {
+        const td = document.createElement("td");
+        const text = value == null ? "—" : String(value);
+        const tone = toneColumns.has(section.headers[index]) ? reportTone(text) : "";
+        if (tone) {
+          const badge = reportEl("span", `badge ${tone}`, text);
+          td.appendChild(badge);
+        } else {
+          td.textContent = text;
+        }
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    wrap.appendChild(table);
+    if (limit < rows.length) {
+      wrap.appendChild(
+        reportEl(
+          "p",
+          "hint",
+          `Showing ${limit} of ${rows.length} clients here. Download HTML or Markdown for the complete list.`
+        )
+      );
+    }
+    return wrap;
+  }
+
+  function renderReport(data) {
+    const body = $("reportBody");
+    body.textContent = "";
+    const meta = data.meta || {};
+    $("reportTitle").textContent = `${meta.site || "Site"} report`;
+    const generated = meta.generated_at ? new Date(meta.generated_at) : null;
+    const stamp = generated && !Number.isNaN(generated.getTime())
+      ? generated.toLocaleString()
+      : "—";
+    $("reportMeta").textContent = `${stamp} · ${meta.controller || "—"} · ${meta.mode || "—"} · UniMapper ${meta.version || ""}`;
+
+    const summary = reportEl("div", "report-summary");
+    for (const item of data.summary || []) {
+      const tile = reportEl("div", "report-tile");
+      tile.append(
+        reportEl("span", "report-tile-label", item.label),
+        reportEl("strong", "report-tile-value", item.value),
+        reportEl("span", "report-tile-hint", item.hint)
+      );
+      summary.appendChild(tile);
+    }
+    body.appendChild(summary);
+
+    for (const section of data.sections || []) {
+      const block = reportEl("section", "report-section");
+      block.appendChild(reportEl("h3", "", section.title));
+      if (section.note) block.appendChild(reportEl("p", "hint", section.note));
+      block.appendChild(reportTable(section));
+      body.appendChild(block);
+    }
+
+    if ((data.warnings || []).length) {
+      const block = reportEl("section", "report-section");
+      block.appendChild(reportEl("h3", "", "Report warnings"));
+      const list = reportEl("ul", "report-warning-list");
+      for (const warning of data.warnings) {
+        list.appendChild(reportEl("li", "", warning));
+      }
+      block.appendChild(list);
+      body.appendChild(block);
+    }
+  }
+
+  async function openReport(force = false) {
+    const button = $("reportBtn");
+    button.disabled = true;
+    $("reportError").textContent = "";
+    $("reportBody").textContent = "";
+    $("reportBody").appendChild(reportEl("p", "hint", "Building report from the current inventory…"));
+    $("diagramArea").classList.add("hidden");
+    $("reportView").classList.remove("hidden");
+    document.body.classList.add("report-open");
+    try {
+      const response = await api(force ? "/api/report?refresh=1" : "/api/report");
+      if (!response.ok) throw new Error(await errorDetail(response, "Could not build the report."));
+      renderReport(await response.json());
+    } catch (error) {
+      $("reportBody").textContent = "";
+      $("reportError").textContent = error.message || String(error);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function closeReport() {
+    $("reportView").classList.add("hidden");
+    $("diagramArea").classList.remove("hidden");
+    document.body.classList.remove("report-open");
+  }
+
   // -- diagram ---------------------------------------------------------
 
   async function refreshStatus() {
@@ -971,9 +1108,13 @@
     });
 
     $("generateBtn").addEventListener("click", () => loadDiagram(false));
+    $("reportBtn").addEventListener("click", () => openReport(false));
+    $("reportBack").addEventListener("click", closeReport);
+    $("reportPrint").addEventListener("click", () => window.print());
     $("refreshBtn").addEventListener("click", async () => {
       await refreshStatus();
-      await loadDiagram(true);
+      if (!$("reportView").classList.contains("hidden")) await openReport(true);
+      else await loadDiagram(true);
       await loadVersions();
     });
     $("downloadBtn").addEventListener("click", () => {

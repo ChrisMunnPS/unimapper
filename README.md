@@ -7,7 +7,7 @@ UniMapper pulls devices, uplinks, port tables, PoE state, LLDP neighbours and cl
 The app ships with a demo site, so it runs before you connect anything. It has a light/dark UI that follows the operating system until you choose a theme, then remembers your choice.
 
 ![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
-![version](https://img.shields.io/badge/version-0.3.1-16a34a)
+![version](https://img.shields.io/badge/version-0.4.0-16a34a)
 
 ## Quick start (demo)
 
@@ -138,6 +138,22 @@ Saved versions keep the **edited draw.io XML** plus the filters and the topology
 
 `APP_AUTH=off` skips the app login and is only sensible on a trusted loopback. Set `APP_AUTH=local` (the default) whenever more than one person can reach the port.
 
+## Site report
+
+**Open site report** builds a support handover document from the same snapshot as the diagram. It is available to every signed-in role, because it only exposes information those people can already see in the diagram and its tooltips. It ignores the diagram filters and always covers the whole site.
+
+- **Health and WAN** — subsystem state, WAN address and ISP as reported by the controller.
+- **Networks and VLANs** — purpose, subnet, gateway, DHCP range, DNS servers and domain per network.
+- **Wi-Fi SSIDs** — state, security mode, band, network/VLAN, guest and hidden flags, MAC filtering and clients per SSID.
+- **Firewall rules** — enabled/disabled state, action, scope, protocol, source, destination, ports and description. Zone-based policies are included where the controller exposes them.
+- **Device inventory** — model, IP, MAC, online state, firmware, uptime, uplink, port usage, PoE draw and tags.
+- **Client inventory** — hostname, IP, MAC, wired/Wi-Fi, the switch port or AP it uses, network, VLAN, SSID and signal.
+- **Support checks** — a short list of findings to confirm first: offline devices, open or WEP Wi-Fi, incomplete DHCP ranges and disabled firewall rules.
+
+**Print / PDF** uses your browser's print dialog with print-specific styling. **Download HTML** produces a standalone, self-contained page, and **Download Markdown** gives you a diffable text version for tickets or wikis. All three routes require a signed-in session.
+
+Legacy controllers are asked for `wlanconf`, `firewallrule`, `firewallgroup`, `firewallzone`, `firewallpolicy` and `stat/health`; a firmware that does not expose one of them simply leaves that section empty. The integration API is best-effort here, so use `AUTH_MODE=local` for complete Wi-Fi and firewall detail.
+
 ## What the diagram contains
 
 - Internet cloud → gateway(s), then switches/APs/PDUs/NVRs in uplink order.
@@ -186,6 +202,7 @@ app/
   versions.py        topology fingerprint, filter scope, XML validation
   models.py          Device/Port/Client/Graph types
   collect.py         raw UniFi payload normalisation
+  report.py          support handover report (HTML, Markdown, JSON data)
   controllers/       demo, local (legacy + TOTP), apikey (integration)
   graph.py           topology build + filters + focus
   layout.py          deterministic layered tree layout
@@ -221,6 +238,9 @@ tests/
 | `GET /api/diagram` | `{xml, stats, warnings, revision}` for current filters |
 | `GET /api/diagram.drawio` | download the XML |
 | `GET /api/preview.svg` | server-rendered preview |
+| `GET /api/report` | site report data: summary, networks, Wi-Fi, firewall, inventory |
+| `GET /api/report.html` | standalone printable report download |
+| `GET /api/report.md` | Markdown report download |
 | `GET /api/health` | liveness |
 
 Diagram query parameters: `clients=all|wired|none`, `labels=ports|speeds|none`, `ports_on_devices`, `hide_offline`, `unmanaged`, `max_clients`, `vlan`, `focus`, `refresh`, `theme=light|dark` (preview only).
@@ -242,3 +262,4 @@ The core pipeline (normalisation, graph/filters/focus, layout, XML and SVG) is d
 - Diagram edits are saved as **versions** in SQLite when you use **Save current diagram** or **Upload edited .drawio**. Edits that are only in the browser are still lost when the tab closes, so save before you leave.
 - Icons are generic primitives, not Ubiquiti trademarks. A custom stencil pack can be added later.
 - Client limits keep large sites readable; aggregation nodes are planned.
+- Report completeness depends on firmware: Wi-Fi, firewall and health sections are empty when the controller does not expose those endpoints.

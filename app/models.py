@@ -95,6 +95,53 @@ class Network:
     vlan: Optional[int] = None
     purpose: str = ""
     subnet: str = ""
+    enabled: bool = True
+    gateway: str = ""
+    dhcp_enabled: bool = False
+    dhcp_start: str = ""
+    dhcp_stop: str = ""
+    dns: list[str] = field(default_factory=list)
+    domain: str = ""
+
+
+@dataclass
+class Wlan:
+    id: str
+    name: str
+    enabled: bool = True
+    security: str = ""
+    network_id: str = ""
+    vlan: Optional[int] = None
+    band: str = ""
+    guest: bool = False
+    hidden: bool = False
+    mac_filter: str = ""
+
+
+@dataclass
+class FirewallRule:
+    id: str = ""
+    name: str = ""
+    enabled: bool = True
+    action: str = ""
+    ruleset: str = ""
+    protocol: str = ""
+    source: str = ""
+    destination: str = ""
+    port: str = ""
+    description: str = ""
+    order: Optional[int] = None
+
+
+@dataclass
+class HealthItem:
+    name: str
+    status: str = ""
+    detail: str = ""
+    wan_ip: str = ""
+    isp: str = ""
+    uptime: int = 0
+    users: Optional[int] = None
 
 
 @dataclass
@@ -104,6 +151,9 @@ class Snapshot:
     devices: list[Device] = field(default_factory=list)
     clients: list[Client] = field(default_factory=list)
     networks: list[Network] = field(default_factory=list)
+    wlans: list[Wlan] = field(default_factory=list)
+    firewall_rules: list[FirewallRule] = field(default_factory=list)
+    health: list[HealthItem] = field(default_factory=list)
     generated_at: datetime = field(default_factory=utcnow)
     controller: str = ""
     mode: str = "demo"

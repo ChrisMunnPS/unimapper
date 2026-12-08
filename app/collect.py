@@ -4,10 +4,23 @@ from __future__ import annotations
 
 import re
 from datetime import timezone
+from ipaddress import ip_network
 from typing import Any, Iterable
 
 from app import catalog
-from app.models import Client, Device, LldpNeighbor, Network, Port, Snapshot, Uplink, utcnow
+from app.models import (
+    Client,
+    Device,
+    FirewallRule,
+    HealthItem,
+    LldpNeighbor,
+    Network,
+    Port,
+    Snapshot,
+    Uplink,
+    Wlan,
+    utcnow,
+)
 
 _MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$", re.IGNORECASE)
 
@@ -60,16 +73,345 @@ def _media(port: dict) -> str:
     return "SFP+" if as_int(port.get("speed")) >= 10000 else "GE"
 
 
+def _network_subnet(item: dict) -> str:
+    subnet = str(item.get("ip_subnet") or item.get("subnet") or "").strip()
+    if subnet:
+        if "/" in subnet:
+            try:
+                return str(ip_network(subnet, strict=False))
+            except ValueError:
+                return subnet
+        return subnet
+    address = str(item.get("wan_ip") or "").strip()
+    netmask = str(item.get("wan_netmask") or "").strip()
+    if address and netmask:
+        try:
+            return str(ip_network(f"{address}/{netmask}", strict=False))
+        except ValueError:
+            return ""
+    return ""
+
+
+def _gateway_from_subnet(subnet: str) -> str:
+    try:
+        network = ip_network(subnet, strict=False)
+    except ValueError:
+        return ""
+    if network.num_addresses < 4:
+        return ""
+    return str(network.network_address + 1)
+
+
+def _network_dns(item: dict) -> list[str]:
+    purpose = str(item.get("purpose") or "").lower()
+    enabled = item.get("dhcpd_dns_enabled")
+    use_dhcp_dns = True if enabled is None else as_bool(enabled)
+    keys: list[str] = []
+    if use_dhcp_dns:
+        keys = [f"dhcpd_dns_{idx}" for idx in range(1, 5)]
+    if purpose == "wan" or not keys:
+        keys += [f"wan_dns{idx}" for idx in range(1, 5)]
+        keys += [f"wan_dns_{idx}" for idx in range(1, 5)]
+    out: list[str] = []
+    for key in keys:
+        value = str(item.get(key) or "").strip()
+        if value and value not in out:
+            out.append(value)
+    return out
+
+
 def networks_from_legacy(raw: Iterable[dict]) -> list[Network]:
     out: list[Network] = []
     for item in raw or []:
+        purpose = str(item.get("purpose") or "")
+        subnet = _network_subnet(item)
+        gateway = str(
+            item.get("gateway")
+            or item.get("dhcpd_gateway")
+            or item.get("wan_gateway")
+            or ""
+        ).strip() or _gateway_from_subnet(subnet)
         out.append(
             Network(
                 id=str(item.get("_id") or item.get("id") or ""),
                 name=str(item.get("name") or "Network"),
                 vlan=as_int(item.get("vlan"), 0) or None,
-                purpose=str(item.get("purpose") or ""),
-                subnet=str(item.get("ip_subnet") or item.get("subnet") or ""),
+                purpose=purpose,
+                subnet=subnet,
+                enabled=as_bool(item.get("enabled", True)),
+                gateway=gateway,
+                dhcp_enabled=as_bool(item.get("dhcpd_enabled")),
+                dhcp_start=str(item.get("dhcpd_start") or ""),
+                dhcp_stop=str(item.get("dhcpd_stop") or ""),
+                dns=_network_dns(item),
+                domain=str(item.get("domain_name") or ""),
+            )
+        )
+    return out
+
+
+def _wlan_security(item: dict) -> str:
+    security = str(item.get("security") or "").strip().lower()
+    wpa_mode = str(item.get("wpa_mode") or "").strip().lower()
+    if security in ("", "open", "none") and not wpa_mode:
+        return "Open"
+    text = f"{security} {wpa_mode}"
+    if (
+        "enterprise" in text
+        or "8021x" in text
+        or "eap" in text
+        or item.get("radiusprofile_id")
+    ):
+        return "WPA-Enterprise"
+    if "wpa3" in text or as_bool(item.get("wpa3_support")):
+        return "WPA3"
+    if "wpa2" in text:
+        return "WPA2"
+    if "wep" in text:
+        return "WEP"
+    if "wpa" in text:
+        return "WPA"
+    return str(item.get("security") or wpa_mode or "Unknown")
+
+
+def _wlan_band(item: dict) -> str:
+    raw = str(item.get("wlan_band") or item.get("band") or "").strip().lower()
+    compact = raw.replace(" ", "").replace("ghz", "g")
+    if compact in ("both", "all"):
+        return "2.4 + 5 GHz"
+    bands = []
+    if "2" in compact:
+        bands.append("2.4")
+    if "5" in compact:
+        bands.append("5")
+    if "6" in compact:
+        bands.append("6")
+    if len(bands) > 1:
+        return " + ".join(bands) + " GHz"
+    if bands:
+        return bands[0] + " GHz"
+    return raw
+
+
+def _wlan_mac_filter(item: dict) -> str:
+    if not as_bool(item.get("mac_filter_enabled")):
+        return ""
+    policy = str(item.get("mac_filter_policy") or "").strip().lower()
+    return "Allow list" if policy == "allow" else "Deny list"
+
+
+def wlans_from_legacy(raw: Iterable[dict], net_by_id: dict[str, Network]) -> list[Wlan]:
+    out: list[Wlan] = []
+    for item in raw or []:
+        net_id = str(item.get("networkconf_id") or "")
+        network = net_by_id.get(net_id)
+        out.append(
+            Wlan(
+                id=str(item.get("_id") or item.get("id") or ""),
+                name=str(item.get("name") or "SSID"),
+                enabled=as_bool(item.get("enabled", True)),
+                security=_wlan_security(item),
+                network_id=net_id,
+                vlan=network.vlan if network else None,
+                band=_wlan_band(item),
+                guest=as_bool(item.get("is_guest")),
+                hidden=as_bool(item.get("hide_ssid")),
+                mac_filter=_wlan_mac_filter(item),
+            )
+        )
+    out.sort(key=lambda wlan: (not wlan.enabled, wlan.name.lower()))
+    return out
+
+
+_RULESET_LABELS = {
+    "WAN_IN": "WAN in",
+    "WAN_OUT": "WAN out",
+    "WAN_LOCAL": "WAN local",
+    "LAN_IN": "LAN in",
+    "LAN_OUT": "LAN out",
+    "LAN_LOCAL": "LAN local",
+    "GUEST_IN": "Guest in",
+    "GUEST_OUT": "Guest out",
+    "GUEST_LOCAL": "Guest local",
+}
+
+
+def _action_label(value: Any) -> str:
+    return {
+        "accept": "Allow",
+        "allow": "Allow",
+        "drop": "Block",
+        "block": "Block",
+        "reject": "Reject",
+    }.get(str(value or "").strip().lower(), str(value or "").title() or "—")
+
+
+def _protocol_label(value: Any) -> str:
+    if isinstance(value, (list, tuple)):
+        value = ", ".join(str(item) for item in value if item)
+    text = str(value or "").strip()
+    if not text:
+        return "All"
+    return {
+        "all": "All",
+        "tcp_udp": "TCP/UDP",
+        "tcpudp": "TCP/UDP",
+    }.get(text.lower(), text.upper())
+
+
+def _rule_side(address: Any, group_ids: Any, group_names: dict[str, str]) -> str:
+    bits: list[str] = []
+    text = str(address or "").strip()
+    if text and text.lower() not in ("any", "any4", "any6"):
+        bits.append(text)
+    if isinstance(group_ids, (list, tuple, set)):
+        for group_id in group_ids:
+            name = group_names.get(str(group_id))
+            if name and name not in bits:
+                bits.append(name)
+    return ", ".join(bits) or "Any"
+
+
+def _rule_ports(item: dict) -> str:
+    bits = []
+    for label, key in (("src", "src_port"), ("dst", "dst_port")):
+        value = str(item.get(key) or "").strip()
+        if value and value.lower() not in ("any", ""):
+            bits.append(f"{label} {value}")
+    return " · ".join(bits)
+
+
+def firewall_groups_from_legacy(raw: Iterable[dict]) -> dict[str, str]:
+    groups: dict[str, str] = {}
+    for item in raw or []:
+        group_id = str(item.get("_id") or item.get("id") or "")
+        name = str(item.get("name") or "").strip()
+        if group_id and name:
+            groups[group_id] = name
+    return groups
+
+
+def firewall_rules_from_legacy(
+    raw: Iterable[dict], group_names: dict[str, str] | None = None
+) -> list[FirewallRule]:
+    group_names = group_names or {}
+    out: list[FirewallRule] = []
+    for item in raw or []:
+        ruleset = str(item.get("ruleset") or "")
+        out.append(
+            FirewallRule(
+                id=str(item.get("_id") or item.get("id") or ""),
+                name=str(item.get("name") or "Firewall rule"),
+                enabled=as_bool(item.get("enabled", True)),
+                action=_action_label(item.get("action")),
+                ruleset=_RULESET_LABELS.get(ruleset, ruleset.replace("_", " ").title() or "Rule"),
+                protocol=_protocol_label(item.get("protocol")),
+                source=_rule_side(
+                    item.get("src_address"), item.get("src_firewallgroup_ids"), group_names
+                ),
+                destination=_rule_side(
+                    item.get("dst_address"), item.get("dst_firewallgroup_ids"), group_names
+                ),
+                port=_rule_ports(item),
+                description=str(item.get("description") or item.get("comment") or ""),
+                order=as_int(item.get("rule_index"), 0) or None,
+            )
+        )
+    out.sort(key=lambda rule: (rule.ruleset, rule.order or 0, rule.name.lower()))
+    return out
+
+
+def firewall_zones_from_legacy(raw: Iterable[dict]) -> dict[str, str]:
+    zones: dict[str, str] = {}
+    for item in raw or []:
+        zone_id = str(item.get("_id") or item.get("id") or "")
+        name = str(item.get("name") or "").strip()
+        if zone_id and name:
+            zones[zone_id] = name
+    return zones
+
+
+def _zone_target(value: Any, zone_names: dict[str, str]) -> str:
+    if isinstance(value, dict):
+        zone_id = str(
+            value.get("zone_id") or value.get("zoneId") or value.get("id") or ""
+        )
+        label = zone_names.get(zone_id, zone_id) or "Any"
+        ips = value.get("ips") or value.get("ip_addresses") or []
+        if isinstance(ips, str):
+            ips = [ips]
+        if ips:
+            label += " " + ", ".join(str(ip) for ip in ips if ip)
+        port = str(value.get("port") or value.get("ports") or "").strip()
+        if port:
+            label += f" :{port}"
+        return label
+    if isinstance(value, (list, tuple)):
+        return ", ".join(_zone_target(item, zone_names) for item in value) or "Any"
+    text = str(value or "").strip()
+    return zone_names.get(text, text) or "Any"
+
+
+def firewall_policies_from_legacy(
+    raw: Iterable[dict], zone_names: dict[str, str] | None = None
+) -> list[FirewallRule]:
+    zone_names = zone_names or {}
+    out: list[FirewallRule] = []
+    for item in raw or []:
+        protocol = item.get("protocol")
+        out.append(
+            FirewallRule(
+                id=str(item.get("_id") or item.get("id") or ""),
+                name=str(item.get("name") or item.get("description") or "Zone policy"),
+                enabled=as_bool(item.get("enabled", True)),
+                action=_action_label(item.get("action")),
+                ruleset="Zone policy",
+                protocol=_protocol_label(protocol),
+                source=_zone_target(item.get("source"), zone_names),
+                destination=_zone_target(item.get("destination"), zone_names),
+                port="",
+                description=str(item.get("description") or ""),
+                order=as_int(item.get("index") or item.get("precedence"), 0) or None,
+            )
+        )
+    out.sort(key=lambda rule: (rule.order or 0, rule.name.lower()))
+    return out
+
+
+_HEALTH_NAMES = {
+    "www": "Internet",
+    "wan": "WAN",
+    "lan": "LAN",
+    "wlan": "Wi-Fi",
+    "vpn": "VPN",
+    "security": "Security",
+}
+
+
+def health_from_legacy(raw: Iterable[dict]) -> list[HealthItem]:
+    out: list[HealthItem] = []
+    for item in raw or []:
+        subsystem = str(item.get("subsystem") or item.get("name") or "").strip()
+        status = str(item.get("status") or "").strip()
+        users = as_int(item.get("num_user"), 0) + as_int(item.get("num_guest"), 0)
+        detail_bits = []
+        if item.get("wan_ip"):
+            detail_bits.append(str(item["wan_ip"]))
+        if item.get("isp_name"):
+            detail_bits.append(str(item["isp_name"]))
+        if item.get("num_user") is not None or item.get("num_guest") is not None:
+            detail_bits.append(f"{users} client(s)")
+        if item.get("latency") is not None:
+            detail_bits.append(f"{as_int(item.get('latency'))} ms")
+        out.append(
+            HealthItem(
+                name=_HEALTH_NAMES.get(subsystem.lower(), subsystem.title() or "Health"),
+                status=status,
+                detail=" · ".join(detail_bits),
+                wan_ip=str(item.get("wan_ip") or ""),
+                isp=str(item.get("isp_name") or ""),
+                uptime=as_int(item.get("uptime")),
+                users=users if users else None,
             )
         )
     return out
@@ -178,6 +520,9 @@ def build_snapshot(
     devices: list[Device],
     clients: list[Client],
     networks: list[Network],
+    wlans: list[Wlan] | None = None,
+    firewall_rules: list[FirewallRule] | None = None,
+    health: list[HealthItem] | None = None,
     controller: str,
     mode: str,
     warnings: list[str] | None = None,
@@ -188,6 +533,9 @@ def build_snapshot(
         devices=devices,
         clients=clients,
         networks=networks,
+        wlans=list(wlans or []),
+        firewall_rules=list(firewall_rules or []),
+        health=list(health or []),
         generated_at=utcnow().astimezone(timezone.utc),
         controller=controller,
         mode=mode,
@@ -281,3 +629,63 @@ def client_from_integration(raw: dict) -> Client:
         vlan=as_int(raw.get("vlan"), 0) or None,
         online=True,
     )
+
+
+def wlans_from_integration(raw: Iterable[dict], net_by_id: dict[str, Network]) -> list[Wlan]:
+    out: list[Wlan] = []
+    for item in raw or []:
+        network = item.get("network") if isinstance(item.get("network"), dict) else {}
+        net_id = str(
+            item.get("networkId")
+            or item.get("network_id")
+            or network.get("id")
+            or ""
+        )
+        resolved = net_by_id.get(net_id)
+        security = item.get("security")
+        if isinstance(security, (list, tuple)):
+            security = "/".join(str(value) for value in security if value)
+        band = item.get("band") or item.get("bands") or item.get("wlanBand") or ""
+        if isinstance(band, (list, tuple)):
+            band = "/".join(str(value) for value in band if value)
+        hidden = item.get("hideSsid")
+        if hidden is None:
+            hidden = item.get("hidden")
+        out.append(
+            Wlan(
+                id=str(item.get("id") or item.get("_id") or ""),
+                name=str(item.get("name") or item.get("ssid") or "SSID"),
+                enabled=as_bool(item.get("enabled", True)),
+                security=_wlan_security({"security": security}),
+                network_id=net_id,
+                vlan=resolved.vlan if resolved else (as_int(item.get("vlan"), 0) or None),
+                band=_wlan_band({"band": band}),
+                guest=as_bool(item.get("guest") or item.get("isGuest")),
+                hidden=as_bool(hidden),
+                mac_filter=_wlan_mac_filter(item),
+            )
+        )
+    out.sort(key=lambda wlan: (not wlan.enabled, wlan.name.lower()))
+    return out
+
+
+def firewall_rules_from_integration(raw: Iterable[dict]) -> list[FirewallRule]:
+    out: list[FirewallRule] = []
+    for item in raw or []:
+        out.append(
+            FirewallRule(
+                id=str(item.get("id") or item.get("_id") or ""),
+                name=str(item.get("name") or item.get("description") or "Firewall rule"),
+                enabled=as_bool(item.get("enabled", True)),
+                action=_action_label(item.get("action")),
+                ruleset=str(item.get("ruleset") or item.get("scope") or "Rule").replace("_", " ").title(),
+                protocol=_protocol_label(item.get("protocol")),
+                source=_zone_target(item.get("source"), {}),
+                destination=_zone_target(item.get("destination"), {}),
+                port=_rule_ports(item),
+                description=str(item.get("description") or ""),
+                order=as_int(item.get("index") or item.get("precedence"), 0) or None,
+            )
+        )
+    out.sort(key=lambda rule: (rule.ruleset, rule.order or 0, rule.name.lower()))
+    return out

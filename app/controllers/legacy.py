@@ -152,18 +152,49 @@ class LegacyClient(ControllerClient):
         except ValueError as exc:
             raise ControllerError(f"GET {path} returned a non-JSON response.") from exc
 
-    async def _fetch_all(self) -> tuple[list[dict], list[dict], list[dict], dict]:
+    async def _get_optional(self, path: str) -> Any:
+        """Read a report-only endpoint; older controllers may not expose it.
+
+        A 403 here usually means the signed-in account may read the inventory
+        but not security configuration, so it is treated as "not available"
+        instead of ending the session.
+        """
+        await self._detect_prefix()
+        try:
+            response = await self._client.get(self.base + (self._prefix or "") + path)
+        except httpx.HTTPError:
+            return {}
+        if response.status_code == 401:
+            raise AuthRequired("Session expired or not authorised.")
+        if response.status_code >= 400:
+            return {}
+        try:
+            return response.json()
+        except ValueError:
+            return {}
+
+    async def _fetch_all(self) -> tuple[list, list, list, list, list, list, list, list, list, dict]:
         sites = (await self._get("/api/self/sites")).get("data") or []
         site = _pick_site(sites, self.site_pref)
         if not site:
             raise ControllerError("No sites are visible to this account.")
         site_id = site.get("name") or "default"
-        devices, clients, networks = await asyncio.gather(
+        payloads = await asyncio.gather(
             self._get(f"/api/s/{site_id}/stat/device"),
             self._get(f"/api/s/{site_id}/stat/sta"),
             self._get(f"/api/s/{site_id}/rest/networkconf"),
+            self._get_optional(f"/api/s/{site_id}/rest/wlanconf"),
+            self._get_optional(f"/api/s/{site_id}/rest/firewallrule"),
+            self._get_optional(f"/api/s/{site_id}/rest/firewallgroup"),
+            self._get_optional(f"/api/s/{site_id}/rest/firewallzone"),
+            self._get_optional(f"/api/s/{site_id}/rest/firewallpolicy"),
+            self._get_optional(f"/api/s/{site_id}/stat/health"),
         )
-        return devices.get("data") or [], clients.get("data") or [], networks.get("data") or [], site
+        data = [
+            payload.get("data") or [] if isinstance(payload, dict) else []
+            for payload in payloads
+        ]
+        return (*data, site)
 
     async def snapshot(self) -> Snapshot:
         try:
@@ -176,11 +207,28 @@ class LegacyClient(ControllerClient):
 
     async def _snapshot(self) -> Snapshot:
         await self._ensure_session()
-        devices_raw, clients_raw, networks_raw, site = await self._fetch_all()
+        (
+            devices_raw,
+            clients_raw,
+            networks_raw,
+            wlans_raw,
+            rules_raw,
+            groups_raw,
+            zones_raw,
+            policies_raw,
+            health_raw,
+            site,
+        ) = await self._fetch_all()
         networks = collect.networks_from_legacy(networks_raw)
         net_by_id = {net.id: net for net in networks}
         devices = [collect.device_from_legacy(raw, net_by_id) for raw in devices_raw]
         clients = [collect.client_from_legacy(raw, net_by_id) for raw in clients_raw]
+        wlans = collect.wlans_from_legacy(wlans_raw, net_by_id)
+        group_names = collect.firewall_groups_from_legacy(groups_raw)
+        zone_names = collect.firewall_zones_from_legacy(zones_raw)
+        firewall_rules = collect.firewall_rules_from_legacy(rules_raw, group_names)
+        firewall_rules += collect.firewall_policies_from_legacy(policies_raw, zone_names)
+        health = collect.health_from_legacy(health_raw)
         warnings: list[str] = []
         if not devices:
             warnings.append("The controller returned no adopted devices.")
@@ -193,6 +241,9 @@ class LegacyClient(ControllerClient):
             devices=devices,
             clients=clients,
             networks=networks,
+            wlans=wlans,
+            firewall_rules=firewall_rules,
+            health=health,
             controller=self.base,
             mode=self.mode,
             warnings=warnings,

@@ -4,7 +4,19 @@ from __future__ import annotations
 
 from app import catalog
 from app.controllers.base import ControllerClient, ControllerStatus
-from app.models import Client, Device, LldpNeighbor, Network, Port, Snapshot, Uplink, utcnow
+from app.models import (
+    Client,
+    Device,
+    FirewallRule,
+    HealthItem,
+    LldpNeighbor,
+    Network,
+    Port,
+    Snapshot,
+    Uplink,
+    Wlan,
+    utcnow,
+)
 
 # Stable demo MACs
 UDM = "24:5a:4c:00:00:01"
@@ -83,9 +95,146 @@ def _device(
 
 def demo_snapshot() -> Snapshot:
     networks = [
-        Network(id="net-default", name="Default", vlan=1, purpose="corporate", subnet="10.0.0.0/24"),
-        Network(id="net-iot", name="IoT", vlan=20, purpose="corporate", subnet="10.0.20.0/24"),
-        Network(id="net-guest", name="Guest", vlan=30, purpose="guest", subnet="10.0.30.0/24"),
+        Network(
+            id="net-default",
+            name="Default",
+            vlan=1,
+            purpose="corporate",
+            subnet="10.0.0.0/24",
+            gateway="10.0.0.1",
+            dhcp_enabled=True,
+            dhcp_start="10.0.0.100",
+            dhcp_stop="10.0.0.240",
+            dns=["1.1.1.1", "9.9.9.9"],
+            domain="home.arpa",
+        ),
+        Network(
+            id="net-iot",
+            name="IoT",
+            vlan=20,
+            purpose="corporate",
+            subnet="10.0.20.0/24",
+            gateway="10.0.20.1",
+            dhcp_enabled=True,
+            dhcp_start="10.0.20.100",
+            dhcp_stop="10.0.20.200",
+            dns=["10.0.0.1"],
+            domain="iot.home.arpa",
+        ),
+        Network(
+            id="net-guest",
+            name="Guest",
+            vlan=30,
+            purpose="guest",
+            subnet="10.0.30.0/24",
+            gateway="10.0.30.1",
+            dhcp_enabled=True,
+            dhcp_start="10.0.30.50",
+            dhcp_stop="10.0.30.250",
+            dns=["10.0.0.1"],
+        ),
+    ]
+    wlans = [
+        Wlan(
+            id="wlan-home",
+            name="Home",
+            security="WPA2",
+            network_id="net-default",
+            vlan=1,
+            band="2.4 + 5 GHz",
+        ),
+        Wlan(
+            id="wlan-iot",
+            name="IoT",
+            security="WPA2",
+            network_id="net-iot",
+            vlan=20,
+            band="2.4 GHz",
+        ),
+        Wlan(
+            id="wlan-guest",
+            name="Guest",
+            security="WPA2",
+            network_id="net-guest",
+            vlan=30,
+            band="5 GHz",
+            guest=True,
+        ),
+    ]
+    firewall_rules = [
+        FirewallRule(
+            id="rule-block-guest",
+            name="Block Guest to LAN",
+            action="Block",
+            ruleset="Guest in",
+            protocol="All",
+            source="Guest network",
+            destination="Default network",
+            description="Guest isolation",
+        ),
+        FirewallRule(
+            id="rule-guest-dns",
+            name="Allow Guest DNS",
+            action="Allow",
+            ruleset="Guest in",
+            protocol="UDP",
+            source="Guest network",
+            destination="Any",
+            port="dst 53",
+        ),
+        FirewallRule(
+            id="rule-iot-lan",
+            name="Block IoT to LAN",
+            action="Block",
+            ruleset="LAN in",
+            protocol="All",
+            source="IoT network",
+            destination="Default network",
+            description="Keep IoT devices off the trusted LAN",
+        ),
+        FirewallRule(
+            id="rule-wan-established",
+            name="Allow established sessions",
+            action="Allow",
+            ruleset="WAN in",
+            protocol="All",
+            source="Any",
+            destination="Any",
+            description="Stateful return traffic",
+        ),
+        FirewallRule(
+            id="rule-wan-drop-invalid",
+            name="Drop invalid packets",
+            action="Block",
+            ruleset="WAN in",
+            protocol="All",
+            source="Any",
+            destination="Any",
+        ),
+        FirewallRule(
+            id="rule-lab-ssh",
+            name="Lab SSH",
+            enabled=False,
+            action="Allow",
+            ruleset="LAN in",
+            protocol="TCP",
+            source="10.0.0.0/24",
+            destination="10.0.0.10",
+            port="dst 22",
+            description="Temporarily disabled",
+        ),
+    ]
+    health = [
+        HealthItem(
+            name="Internet",
+            status="ok",
+            detail="203.0.113.42 · Example Fiber",
+            wan_ip="203.0.113.42",
+            isp="Example Fiber",
+        ),
+        HealthItem(name="WAN", status="ok", detail="1 Gbps · 4 ms", uptime=1_742_400),
+        HealthItem(name="LAN", status="ok", detail="9 devices · 10 clients", users=10),
+        HealthItem(name="Wi-Fi", status="ok", detail="3 SSIDs · 5 wireless clients", users=5),
     ]
 
     udm = _device(
@@ -211,6 +360,9 @@ def demo_snapshot() -> Snapshot:
         devices=[udm, switch_a, switch_b, flex, ap1, ap2, ap3, ap4, pdu],
         clients=clients,
         networks=networks,
+        wlans=wlans,
+        firewall_rules=firewall_rules,
+        health=health,
         generated_at=utcnow(),
         controller="demo://local",
         mode="demo",

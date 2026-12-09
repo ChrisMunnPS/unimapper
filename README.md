@@ -7,7 +7,7 @@ UniMapper pulls devices, uplinks, port tables, PoE state, LLDP neighbours and cl
 The app ships with a demo site, so it runs before you connect anything. It has a light/dark UI that follows the operating system until you choose a theme, then remembers your choice.
 
 ![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
-![version](https://img.shields.io/badge/version-0.5.0-16a34a)
+![version](https://img.shields.io/badge/version-0.6.0-16a34a)
 
 ## Quick start (demo)
 
@@ -140,17 +140,20 @@ Saved versions keep the **edited draw.io XML** plus the filters and the topology
 
 ## Site report
 
-**Open site report** builds a support handover document from the same snapshot as the diagram. It is available to every signed-in role, because it only exposes information those people can already see in the diagram and its tooltips. It ignores the diagram filters and always covers the whole site.
+**Open site report** builds a client-ready handover document from the same snapshot as the diagram. It is available to every signed-in role, because it only exposes information those people can already see in the diagram and its tooltips. It ignores the diagram filters and always covers the whole site.
 
+- **Cover and assessment** — site name, generation time, controller/mode, a 0–100 health score with grade, and a plain-language executive summary. A contents bar links to every section in the in-app view.
+- **Fleet health charts** — device online state, wired/Wi-Fi client mix, firmware status and PoE draw against budget as theme-aware SVG and CSS charts that print cleanly.
+- **Recommendations** — findings grouped into high, medium and low priority, with affected device or SSID names, so the next person knows what to fix first.
 - **Health and WAN** — subsystem state, WAN address, ISP, latency and throughput as reported by the controller.
 - **Networks and VLANs** — purpose, subnet, gateway, DHCP range, DNS servers and domain per network.
 - **Wi-Fi SSIDs** — state, security mode, band, network/VLAN, guest and hidden flags, MAC filtering and clients per SSID.
 - **Firewall rules** — enabled/disabled state, action, scope, protocol, source, destination, ports and description. Zone-based policies are included where the controller exposes them.
 - **Device inventory** — model, IP, MAC, online state, firmware (including available updates), uptime, CPU/RAM load, temperature, uplink, port usage, PoE draw against budget, port errors/drops and tags.
 - **Client inventory** — hostname, IP, MAC, wired/Wi-Fi, the switch port or AP it uses, network, VLAN, SSID and signal.
-- **Support checks** — a short list of findings to confirm first: offline devices, firmware updates, high temperatures, nearly full PoE budgets, open or WEP Wi-Fi, incomplete DHCP ranges and disabled firewall rules.
+- **Support checks** — the full findings table: offline devices, firmware updates, high temperatures, nearly full PoE budgets, open or WEP Wi-Fi, incomplete DHCP ranges and disabled firewall rules.
 
-**Print / PDF** uses your browser's print dialog with print-specific styling. **Download HTML** produces a standalone, self-contained page, and **Download Markdown** gives you a diffable text version for tickets or wikis. All three routes require a signed-in session.
+**Print / PDF** uses your browser's print dialog with a dedicated cover page, print-specific chart sizing, repeating table headers and page-break rules. **Download HTML** produces a standalone, self-contained page, and **Download Markdown** gives you a diffable text version for tickets or wikis. All three routes require a signed-in session.
 
 Legacy controllers are asked for `wlanconf`, `firewallrule`, `firewallgroup`, `firewallzone`, `firewallpolicy` and `stat/health`; a firmware that does not expose one of them simply leaves that section empty. Health metrics come from `stat/device` (`system-stats`, `temperatures`, `total_max_power`, `total_used_power`, `upgradable` and `upgrade_to_firmware`) and are shown only when the model reports them. The integration API is best-effort here, so use `AUTH_MODE=local` for complete Wi-Fi, firewall and health detail.
 
@@ -160,7 +163,7 @@ Legacy controllers are asked for `wlanconf`, `firewallrule`, `firewallgroup`, `f
 - **Port-accurate switch panels**: one tick per port, coloured green (up), amber (PoE), purple (SFP/fiber), grey (down). Edges anchor to the actual port position.
 - Uplink labels with port, speed and PoE; dashed blue for wireless mesh, dotted grey for LLDP.
 - Clients as small cards attached to their switch port or AP.
-- Device tooltips with model, firmware, MAC, tags and online state.
+- Device tooltips with model, firmware, MAC, load, temperature, PoE draw, update state, tags and online state.
 
 All shapes are native draw.io primitives (no external images or stencil libraries), so files are self-contained and editable. Wide client/device branches wrap into rows (1800 px by default), so a 40-client site stays a readable block instead of an 8,000 px strip.
 
@@ -238,7 +241,7 @@ tests/
 | `GET /api/diagram` | `{xml, stats, warnings, revision}` for current filters |
 | `GET /api/diagram.drawio` | download the XML |
 | `GET /api/preview.svg` | server-rendered preview |
-| `GET /api/report` | site report data: summary, networks, Wi-Fi, firewall, inventory |
+| `GET /api/report` | site report data: cover, health score, recommendations, charts, summary, networks, Wi-Fi, firewall, inventory |
 | `GET /api/report.html` | standalone printable report download |
 | `GET /api/report.md` | Markdown report download |
 | `GET /api/health` | liveness |
@@ -264,3 +267,4 @@ The core pipeline (normalisation, graph/filters/focus, layout, XML and SVG) is d
 - Client limits keep large sites readable; aggregation nodes are planned.
 - Report completeness depends on firmware: Wi-Fi, firewall and health sections are empty when the controller does not expose those endpoints.
 - CPU, memory, temperature, PoE budget and update state are model-dependent; a device that does not report a value shows `—` rather than an estimate. Firmware update availability is only shown when the controller exposes upgrade metadata for that device.
+- The report health score is a deterministic heuristic over the automated support checks, not a guarantee of network security or performance. Use it to prioritise a manual review.

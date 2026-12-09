@@ -6,6 +6,25 @@ All notable changes to UniMapper are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-09
+
+### Added
+
+- **Report 2.0 — client-ready handover document**: a cover page with site,
+  generation time, controller/mode and confidentiality note; a 0–100 health
+  score with grade and executive summary; and a contents bar linking every
+  section in the app.
+- **Fleet health charts**: device online state, wired/Wi-Fi client mix, firmware
+  status and per-switch PoE draw against budget, rendered as theme-aware SVG and
+  CSS charts that also print.
+- **Prioritised recommendations** group support findings into high, medium and
+  low priority with affected item names, ordered by severity and frequency.
+- Standalone HTML and printable reports use a dedicated cover page, repeating
+  table headers, print-sized charts and page-break rules; Markdown now includes
+  the assessment, executive summary and recommendations.
+- `GET /api/report` now returns `cover`, `score`, `executive_summary`, `charts`,
+  `recommendations` and `toc` alongside the existing sections.
+
 ## [0.5.0] - 2026-12-09
 
 ### Added

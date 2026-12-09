@@ -402,6 +402,84 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(checks["rows"][0][1], "Free Wi-Fi")
         self.assertIn("VLAN 30", checks["rows"][0][2])
 
+    def test_report_has_cover_assessment_and_recommendations(self):
+        data = report.build_report(demo_snapshot())
+        self.assertEqual(data["cover"]["title"], "Site handover report")
+        self.assertEqual(data["cover"]["site"], "Default (Demo)")
+        self.assertIn("Whole site", data["cover"]["scope"])
+        self.assertIn("Confidential", data["cover"]["confidential"])
+        self.assertEqual(data["score"]["value"], 94)
+        self.assertEqual(data["score"]["grade"], "Excellent")
+        self.assertEqual(data["score"]["counts"], {"high": 0, "medium": 0, "low": 3})
+        self.assertTrue(data["executive_summary"])
+        self.assertIn("Default (Demo) has 9 adopted devices", data["executive_summary"][0])
+        priorities = [item["priority"] for item in data["recommendations"]]
+        self.assertEqual(priorities, ["Low", "Low"])
+        self.assertEqual(data["recommendations"][0]["title"], "Apply firmware updates")
+        self.assertEqual(data["recommendations"][0]["count"], 2)
+        self.assertIn("UDM-Pro", data["recommendations"][0]["detail"])
+
+    def test_high_severity_findings_lower_the_score(self):
+        device = Device(
+            mac="AA:BB:CC:00:00:30",
+            name="SW-Offline",
+            model="USL24P",
+            family="switch",
+            state=0,
+            firmware_update=True,
+        )
+        snapshot = Snapshot(
+            site="default",
+            site_name="Lab",
+            devices=[device],
+            wlans=[Wlan(id="w1", name="Open", security="Open", vlan=30)],
+            health=[],
+        )
+        data = report.build_report(snapshot)
+        self.assertEqual(data["score"]["counts"], {"high": 2, "medium": 0, "low": 1})
+        self.assertEqual(data["score"]["value"], 68)
+        self.assertEqual(data["score"]["grade"], "Fair")
+        self.assertEqual(data["recommendations"][0]["priority"], "High")
+        self.assertEqual(data["recommendations"][0]["count"], 1)
+
+    def test_report_charts_and_contents(self):
+        data = report.build_report(demo_snapshot())
+        chart_ids = [chart["id"] for chart in data["charts"]]
+        self.assertEqual(chart_ids, ["fleet", "clients", "firmware", "poe"])
+        fleet = data["charts"][0]
+        self.assertEqual(fleet["type"], "donut")
+        self.assertEqual(fleet["center_value"], "100%")
+        poe = data["charts"][-1]
+        self.assertEqual(poe["type"], "bars")
+        self.assertTrue(all(row["percent"] <= 100 for row in poe["rows"]))
+        toc_ids = [entry["id"] for entry in data["toc"]]
+        self.assertEqual(toc_ids[:4], ["executive", "metrics", "charts", "recommendations"])
+        self.assertIn("devices", toc_ids)
+
+    def test_empty_snapshot_scores_clean(self):
+        data = report.build_report(Snapshot(site="default", site_name="Empty", health=[]))
+        self.assertEqual(data["score"]["value"], 100)
+        self.assertEqual(data["score"]["grade"], "Excellent")
+        self.assertEqual(data["recommendations"][0]["priority"], "Clear")
+        self.assertEqual(data["charts"], [])
+        self.assertEqual(data["toc"][-1]["count"], 0)
+
+    def test_markdown_and_html_include_report_2_sections(self):
+        data = report.build_report(demo_snapshot())
+        markdown = report.to_markdown(data)
+        self.assertIn("## Assessment — 94/100 (Excellent)", markdown)
+        self.assertIn("## Recommendations", markdown)
+        self.assertIn("### Low · Apply firmware updates", markdown)
+        self.assertIn("### Low · Review disabled firewall rules", markdown)
+        page = report.to_html(data)
+        self.assertIn('class="cover"', page)
+        self.assertIn("Site handover report", page)
+        self.assertIn("Executive summary", page)
+        self.assertIn("report-donut", page)
+        self.assertIn("Recommendations", page)
+        self.assertIn("Confidential", page)
+        self.assertIn('id="section-devices"', page)
+
     def test_markdown_tables_escape_pipes(self):
         snapshot = Snapshot(
             site="default",

@@ -526,6 +526,201 @@
     return wrap;
   }
 
+  function reportCover(cover) {
+    const block = reportEl("header", "report-cover");
+    block.appendChild(reportEl("span", "report-cover-eyebrow", cover.eyebrow || "UniMapper site report"));
+    block.appendChild(reportEl("h2", "report-cover-site", cover.site || "Site"));
+    block.appendChild(reportEl("p", "report-cover-title", cover.title || "Site handover report"));
+    if (cover.subtitle) block.appendChild(reportEl("p", "report-cover-subtitle", cover.subtitle));
+    const meta = reportEl("div", "report-cover-meta");
+    for (const [label, value] of [
+      ["Generated", cover.generated],
+      ["Controller", cover.controller],
+      ["Mode", cover.mode],
+      ["UniMapper", cover.version],
+    ]) {
+      const item = reportEl("div", "report-cover-meta-item");
+      item.append(
+        reportEl("span", "report-cover-meta-label", label),
+        reportEl("span", "report-cover-meta-value", value || "—")
+      );
+      meta.appendChild(item);
+    }
+    block.appendChild(meta);
+    if (cover.scope) block.appendChild(reportEl("p", "report-cover-scope", cover.scope));
+    if (cover.confidential) {
+      block.appendChild(reportEl("p", "report-cover-confidential", cover.confidential));
+    }
+    return block;
+  }
+
+  function reportToc(entries) {
+    if (!entries.length) return null;
+    const nav = reportEl("nav", "report-toc");
+    nav.setAttribute("aria-label", "Report contents");
+    nav.appendChild(reportEl("span", "report-toc-label", "In this report"));
+    for (const entry of entries) {
+      const link = reportEl("a", "", entry.title);
+      link.href = `#report-section-${entry.id}`;
+      if (entry.count != null) {
+        link.appendChild(reportEl("span", "report-toc-count", String(entry.count)));
+      }
+      nav.appendChild(link);
+    }
+    return nav;
+  }
+
+  function reportAssessment(data) {
+    const score = data.score || {};
+    const grid = reportEl("div", "report-assessment");
+
+    const scoreCard = reportEl("div", "report-score");
+    const value = reportEl("div", "report-score-value", String(score.value ?? "—"));
+    value.appendChild(reportEl("span", "report-score-scale", "/ 100"));
+    scoreCard.append(
+      value,
+      reportEl("span", `badge ${score.tone || "muted"}`, score.grade || "Unrated"),
+      reportEl("h3", "", score.headline || "Assessment"),
+      reportEl("p", "report-score-detail", score.detail || "")
+    );
+
+    const executive = reportEl("div", "report-executive");
+    executive.appendChild(reportEl("h3", "", "Executive summary"));
+    for (const paragraph of data.executive_summary || []) {
+      executive.appendChild(reportEl("p", "", paragraph));
+    }
+
+    grid.append(scoreCard, executive);
+    return grid;
+  }
+
+  function reportDonut(chart) {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 120 120");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", chart.caption || chart.title || "Chart");
+    svg.classList.add("report-donut");
+
+    const track = document.createElementNS(NS, "circle");
+    track.setAttribute("cx", "60");
+    track.setAttribute("cy", "60");
+    track.setAttribute("r", "46");
+    track.setAttribute("fill", "none");
+    track.setAttribute("stroke-width", "13");
+    track.setAttribute("class", "track");
+    svg.appendChild(track);
+
+    const segments = (chart.segments || []).filter((segment) => Number(segment.value) > 0);
+    const total = segments.reduce((sum, segment) => sum + Number(segment.value), 0) || 1;
+    const circumference = 2 * Math.PI * 46;
+    let offset = 0;
+    for (const segment of segments) {
+      const length = (circumference * Number(segment.value)) / total;
+      const circle = document.createElementNS(NS, "circle");
+      circle.setAttribute("cx", "60");
+      circle.setAttribute("cy", "60");
+      circle.setAttribute("r", "46");
+      circle.setAttribute("fill", "none");
+      circle.setAttribute("stroke-width", "13");
+      circle.setAttribute("stroke-dasharray", `${length} ${circumference - length}`);
+      circle.setAttribute("stroke-dashoffset", String(-offset));
+      circle.setAttribute("transform", "rotate(-90 60 60)");
+      circle.setAttribute("class", `seg ${segment.tone || "accent"}`);
+      svg.appendChild(circle);
+      offset += length;
+    }
+
+    const value = document.createElementNS(NS, "text");
+    value.setAttribute("x", "60");
+    value.setAttribute("y", "59");
+    value.setAttribute("text-anchor", "middle");
+    value.setAttribute("class", "donut-value");
+    value.textContent = chart.center_value ?? "";
+    svg.appendChild(value);
+
+    const label = document.createElementNS(NS, "text");
+    label.setAttribute("x", "60");
+    label.setAttribute("y", "74");
+    label.setAttribute("text-anchor", "middle");
+    label.setAttribute("class", "donut-label");
+    label.textContent = chart.center_label ?? "";
+    svg.appendChild(label);
+    return svg;
+  }
+
+  function reportChart(chart) {
+    const card = reportEl("article", "report-chart");
+    card.append(
+      reportEl("h4", "", chart.title || "Chart"),
+      reportEl("p", "report-chart-caption", chart.caption || "")
+    );
+    if (chart.type === "donut") {
+      const body = reportEl("div", "report-chart-body");
+      body.appendChild(reportDonut(chart));
+      const legend = reportEl("div", "report-chart-legend");
+      for (const segment of chart.segments || []) {
+        const item = reportEl("span", "report-legend-item");
+        item.append(
+          reportEl("i", `report-dot ${segment.tone || "accent"}`),
+          reportEl("span", "", segment.label || ""),
+          reportEl("b", "", String(segment.value ?? ""))
+        );
+        legend.appendChild(item);
+      }
+      body.appendChild(legend);
+      card.appendChild(body);
+    } else {
+      const bars = reportEl("div", "report-bars");
+      for (const row of chart.rows || []) {
+        const line = reportEl("div", "report-bar-row");
+        const track = reportEl("span", "report-bar-track");
+        const fill = reportEl("i", row.tone || "accent");
+        fill.style.width = `${Math.max(0, Math.min(100, Number(row.percent) || 0))}%`;
+        track.appendChild(fill);
+        line.append(
+          reportEl("span", "report-bar-label", row.label || ""),
+          track,
+          reportEl("span", "report-bar-value", row.display || "")
+        );
+        bars.appendChild(line);
+      }
+      card.appendChild(bars);
+    }
+    return card;
+  }
+
+  function reportCharts(charts) {
+    if (!charts.length) return null;
+    const grid = reportEl("div", "report-charts");
+    for (const chart of charts) grid.appendChild(reportChart(chart));
+    return grid;
+  }
+
+  function reportRecommendations(items) {
+    if (!items.length) return null;
+    const block = reportEl("section", "report-section report-recommendations");
+    block.id = "report-section-recommendations";
+    block.appendChild(reportEl("h3", "", "Recommendations"));
+    block.appendChild(
+      reportEl("p", "hint", "Grouped findings, ordered by priority and frequency.")
+    );
+    const list = reportEl("div", "report-recommendation-list");
+    for (const item of items) {
+      const card = reportEl("article", `report-recommendation ${item.tone || "ok"}`);
+      const head = reportEl("div", "report-recommendation-head");
+      head.append(
+        reportEl("span", `badge ${item.tone === "high" ? "error" : item.tone === "medium" ? "warn" : item.tone === "low" ? "muted" : "ok"}`, item.priority || ""),
+        reportEl("h4", "", item.title || ""),
+        reportEl("span", "report-recommendation-count", `${item.count ?? 0} item${item.count === 1 ? "" : "s"}`)
+      );
+      card.append(head, reportEl("p", "", item.detail || ""));
+      list.appendChild(card);
+    }
+    block.appendChild(list);
+    return block;
+  }
+
   function renderReport(data) {
     const body = $("reportBody");
     body.textContent = "";
@@ -537,7 +732,17 @@
       : "—";
     $("reportMeta").textContent = `${stamp} · ${meta.controller || "—"} · ${meta.mode || "—"} · UniMapper ${meta.version || ""}`;
 
+    if (data.cover) body.appendChild(reportCover(data.cover));
+    const toc = reportToc(data.toc || []);
+    if (toc) body.appendChild(toc);
+    if (data.score || data.executive_summary) {
+      const assessment = reportAssessment(data);
+      assessment.id = "report-section-executive";
+      body.appendChild(assessment);
+    }
+
     const summary = reportEl("div", "report-summary");
+    summary.id = "report-section-metrics";
     for (const item of data.summary || []) {
       const tile = reportEl("div", "report-tile");
       tile.append(
@@ -549,8 +754,17 @@
     }
     body.appendChild(summary);
 
+    const charts = reportCharts(data.charts || []);
+    if (charts) {
+      charts.id = "report-section-charts";
+      body.appendChild(charts);
+    }
+    const recommendations = reportRecommendations(data.recommendations || []);
+    if (recommendations) body.appendChild(recommendations);
+
     for (const section of data.sections || []) {
       const block = reportEl("section", "report-section");
+      block.id = `report-section-${section.id}`;
       block.appendChild(reportEl("h3", "", section.title));
       if (section.note) block.appendChild(reportEl("p", "hint", section.note));
       block.appendChild(reportTable(section));

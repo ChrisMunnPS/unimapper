@@ -24,6 +24,18 @@ class Port:
     network_id: str = ""
     vlan: Optional[int] = None
     portconf: str = ""
+    rx_errors: int = 0
+    tx_errors: int = 0
+    rx_dropped: int = 0
+    tx_dropped: int = 0
+
+    @property
+    def errors(self) -> int:
+        return self.rx_errors + self.tx_errors
+
+    @property
+    def drops(self) -> int:
+        return self.rx_dropped + self.tx_dropped
 
 
 @dataclass
@@ -65,6 +77,13 @@ class Device:
     tags: list[str] = field(default_factory=list)
     site: str = "default"
     uptime: int = 0
+    cpu: Optional[float] = None
+    memory: Optional[float] = None
+    temperature: Optional[float] = None
+    poe_budget: float = 0.0
+    poe_used: float = 0.0
+    firmware_latest: str = ""
+    firmware_update: bool = False
 
     @property
     def online(self) -> bool:

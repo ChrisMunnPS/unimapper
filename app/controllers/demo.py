@@ -75,6 +75,14 @@ def _device(
     version: str = "7.1.2",
     lldp: list[LldpNeighbor] | None = None,
     tags: list[str] | None = None,
+    cpu: float | None = None,
+    memory: float | None = None,
+    temperature: float | None = None,
+    poe_budget: float = 0.0,
+    poe_used: float = 0.0,
+    firmware_latest: str = "",
+    firmware_update: bool = False,
+    uptime: int = 0,
 ) -> Device:
     entry = catalog.lookup(model, device_type)
     return Device(
@@ -90,6 +98,14 @@ def _device(
         uplink=uplink,
         lldp=lldp or [],
         tags=tags or [],
+        cpu=cpu,
+        memory=memory,
+        temperature=temperature,
+        poe_budget=poe_budget,
+        poe_used=poe_used,
+        firmware_latest=firmware_latest,
+        firmware_update=firmware_update,
+        uptime=uptime,
     )
 
 
@@ -232,7 +248,12 @@ def demo_snapshot() -> Snapshot:
             wan_ip="203.0.113.42",
             isp="Example Fiber",
         ),
-        HealthItem(name="WAN", status="ok", detail="1 Gbps · 4 ms", uptime=1_742_400),
+        HealthItem(
+            name="WAN",
+            status="ok",
+            detail="1 Gbps · 4 ms · ↓ 940 / ↑ 120 Mbps",
+            uptime=1_742_400,
+        ),
         HealthItem(name="LAN", status="ok", detail="9 devices · 10 clients", users=10),
         HealthItem(name="Wi-Fi", status="ok", detail="3 SSIDs · 5 wireless clients", users=5),
     ]
@@ -246,6 +267,12 @@ def demo_snapshot() -> Snapshot:
         ports=_ports(9, up={1, 2, 9}, speed=2500),
         version="4.0.6",
         tags=["core"],
+        cpu=18.4,
+        memory=62.1,
+        temperature=46.0,
+        firmware_latest="4.0.8",
+        firmware_update=True,
+        uptime=1_768_920,
     )
     switch_a = _device(
         SW_A,
@@ -269,6 +296,14 @@ def demo_snapshot() -> Snapshot:
             )
         ],
         tags=["core", "rack"],
+        cpu=14.0,
+        memory=44.2,
+        temperature=58.0,
+        poe_budget=95.0,
+        poe_used=32.5,
+        firmware_latest="7.1.5",
+        firmware_update=True,
+        uptime=1_742_400,
     )
     switch_b = _device(
         SW_B,
@@ -279,6 +314,12 @@ def demo_snapshot() -> Snapshot:
         ports=_ports(8, up={1, 3, 4}, poe={1, 3}, vlan=20, network_id="net-iot"),
         uplink=Uplink(parent_mac=UDM, port_idx=1, remote_port=2, speed=1000, media="GE"),
         tags=["office"],
+        cpu=8.1,
+        memory=34.0,
+        temperature=49.0,
+        poe_budget=60.0,
+        poe_used=13.0,
+        uptime=864_000,
     )
     flex = _device(
         SW_FLEX,
@@ -289,6 +330,12 @@ def demo_snapshot() -> Snapshot:
         ports=_ports(5, up={1, 2}, poe={2}, vlan=20, network_id="net-iot"),
         uplink=Uplink(parent_mac=SW_A, port_idx=1, remote_port=12, speed=1000, media="GE"),
         tags=["attic"],
+        cpu=6.2,
+        memory=30.5,
+        temperature=47.0,
+        poe_budget=20.0,
+        poe_used=6.5,
+        uptime=432_000,
     )
     ap1 = _device(
         AP1,
@@ -299,6 +346,10 @@ def demo_snapshot() -> Snapshot:
         ports=_ports(1, up={1}, speed=2500),
         uplink=Uplink(parent_mac=SW_A, port_idx=1, remote_port=5, speed=2500, media="GE"),
         tags=["lobby"],
+        cpu=11.5,
+        memory=38.4,
+        temperature=52.0,
+        uptime=259_200,
     )
     ap2 = _device(
         AP2,
@@ -309,6 +360,10 @@ def demo_snapshot() -> Snapshot:
         ports=_ports(1, up={1}),
         uplink=Uplink(parent_mac=SW_A, port_idx=1, remote_port=6, speed=1000, media="GE"),
         tags=["office"],
+        cpu=9.2,
+        memory=33.1,
+        temperature=50.0,
+        uptime=172_800,
     )
     ap3 = _device(
         AP3,
@@ -319,6 +374,10 @@ def demo_snapshot() -> Snapshot:
         ports=_ports(1, up={1}),
         uplink=Uplink(parent_mac=SW_FLEX, port_idx=1, remote_port=2, speed=1000, media="GE"),
         tags=["attic"],
+        cpu=7.4,
+        memory=29.8,
+        temperature=49.0,
+        uptime=518_400,
     )
     ap4 = _device(
         AP4,
@@ -329,6 +388,10 @@ def demo_snapshot() -> Snapshot:
         ports=_ports(1, up={1}, speed=2500),
         uplink=Uplink(parent_mac=SW_B, port_idx=1, remote_port=3, speed=1000, media="GE"),
         tags=["guest"],
+        cpu=12.8,
+        memory=40.2,
+        temperature=54.0,
+        uptime=86_400,
     )
     pdu = _device(
         PDU,
@@ -339,6 +402,10 @@ def demo_snapshot() -> Snapshot:
         ports=_ports(8, up={1, 2, 3, 4, 5}, vlan=1),
         uplink=Uplink(parent_mac=SW_A, port_idx=1, remote_port=13, speed=1000, media="GE"),
         tags=["rack"],
+        cpu=5.0,
+        memory=22.0,
+        temperature=41.0,
+        uptime=1_296_000,
     )
 
     clients = [

@@ -66,6 +66,17 @@ class GraphTests(unittest.TestCase):
         self.assertEqual(nodes["SW-Core"].sublabel, "10.0.0.2")
         self.assertTrue(any("Port " in edge.label for edge in graph.edges))
 
+    def test_device_tooltips_include_health(self):
+        graph = build(clients="none")
+        node = next(item for item in graph.nodes if item.label == "SW-Core")
+        self.assertEqual(node.meta["cpu"], 14.0)
+        self.assertEqual(node.meta["poe_budget"], 95.0)
+        xml = emit_drawio(graph)
+        self.assertIn("14% cpu / 44% ram", xml)
+        self.assertIn("58°C", xml)
+        self.assertIn("update 7.1.5", xml)
+        self.assertIn("poe 32/95W", xml)
+
     def test_device_uplinks_use_the_parent_port(self):
         graph = build(clients="none")
         nodes = {node.label: node for node in graph.nodes}

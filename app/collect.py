@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from datetime import timezone
 from ipaddress import ip_network
-from typing import Any, Iterable
+from typing import Any, Iterable, Optional
 
 from app import catalog
 from app.models import (
@@ -43,6 +43,73 @@ def as_float(value: Any, default: float = 0.0) -> float:
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+def as_optional_float(value: Any) -> Optional[float]:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _device_temperature(raw: dict) -> Optional[float]:
+    values: list[float] = []
+    for item in raw.get("temperatures") or []:
+        value = item.get("value", item.get("temperature")) if isinstance(item, dict) else item
+        number = as_optional_float(value)
+        if number is not None:
+            values.append(number)
+    if values:
+        return max(values)
+    for key in ("general_temperature", "temperature", "temp"):
+        number = as_optional_float(raw.get(key))
+        if number is not None:
+            return number
+    return None
+
+
+def _device_metrics(raw: dict) -> tuple[Optional[float], Optional[float], Optional[float]]:
+    stats = raw.get("system-stats") or raw.get("system_stats") or raw.get("sysStats") or {}
+    if not isinstance(stats, dict):
+        stats = {}
+    cpu = as_optional_float(stats.get("cpu"))
+    if cpu is None:
+        cpu = as_optional_float(raw.get("cpuUtilizationPct") or raw.get("cpu"))
+    memory = as_optional_float(stats.get("mem"))
+    if memory is None:
+        memory = as_optional_float(raw.get("memoryUtilizationPct") or raw.get("memory"))
+    return cpu, memory, _device_temperature(raw)
+
+
+def _firmware_fields(raw: dict) -> tuple[str, str, bool]:
+    version = str(
+        raw.get("version") or raw.get("firmware") or raw.get("firmwareVersion") or ""
+    )
+    latest = str(
+        raw.get("upgrade_to_firmware")
+        or raw.get("upgradeToFirmware")
+        or raw.get("latestFirmwareVersion")
+        or raw.get("availableFirmwareVersion")
+        or ""
+    )
+    upgradeable = (
+        as_bool(raw.get("upgradable"))
+        or as_bool(raw.get("upgradeable"))
+        or as_bool(raw.get("firmwareUpdatable"))
+    )
+    return version, latest, upgradeable or bool(latest and version and latest != version)
+
+
+def _poe_fields(raw: dict, ports: list[Port]) -> tuple[float, float]:
+    budget = as_float(
+        raw.get("total_max_effective_power")
+        or raw.get("total_max_power")
+        or raw.get("poeBudget")
+    )
+    used = as_float(raw.get("total_used_power") or raw.get("poeUsed"))
+    if not used:
+        used = sum(port.poe_power for port in ports if port.poe_power > 0)
+    return budget, used
 
 
 def mbps(value: Any) -> int:
@@ -403,6 +470,15 @@ def health_from_legacy(raw: Iterable[dict]) -> list[HealthItem]:
             detail_bits.append(f"{users} client(s)")
         if item.get("latency") is not None:
             detail_bits.append(f"{as_int(item.get('latency'))} ms")
+        down = as_optional_float(item.get("xput_down"))
+        up = as_optional_float(item.get("xput_up"))
+        throughput = []
+        if down:
+            throughput.append(f"↓ {down:.0f}")
+        if up:
+            throughput.append(f"↑ {up:.0f}")
+        if throughput:
+            detail_bits.append(" / ".join(throughput) + " Mbps")
         out.append(
             HealthItem(
                 name=_HEALTH_NAMES.get(subsystem.lower(), subsystem.title() or "Health"),
@@ -441,6 +517,10 @@ def device_from_legacy(raw: dict, net_by_id: dict[str, Network]) -> Device:
                 network_id=net_id,
                 vlan=network.vlan if network else None,
                 portconf=str(p.get("portconf_id") or ""),
+                rx_errors=as_int(p.get("rx_errors")),
+                tx_errors=as_int(p.get("tx_errors")),
+                rx_dropped=as_int(p.get("rx_dropped")),
+                tx_dropped=as_int(p.get("tx_dropped")),
             )
         )
 
@@ -474,6 +554,9 @@ def device_from_legacy(raw: dict, net_by_id: dict[str, Network]) -> Device:
         )
 
     name = str(raw.get("name") or raw.get("hostname") or entry.get("name") or model or "UniFi device")
+    version, firmware_latest, firmware_update = _firmware_fields(raw)
+    cpu, memory, temperature = _device_metrics(raw)
+    poe_budget, poe_used = _poe_fields(raw, ports)
     return Device(
         mac=str(raw.get("mac") or "").lower(),
         name=name,
@@ -482,7 +565,7 @@ def device_from_legacy(raw: dict, net_by_id: dict[str, Network]) -> Device:
         type=device_type,
         family=str(entry.get("family") or "other"),
         ip=str(raw.get("ip") or ""),
-        version=str(raw.get("version") or raw.get("firmware") or ""),
+        version=version,
         adopted=as_bool(raw.get("adopted", True)),
         state=as_int(raw.get("state"), 1),
         ports=ports,
@@ -490,6 +573,13 @@ def device_from_legacy(raw: dict, net_by_id: dict[str, Network]) -> Device:
         lldp=lldp,
         tags=[str(t) for t in raw.get("tags") or []],
         uptime=as_int(raw.get("uptime")),
+        cpu=cpu,
+        memory=memory,
+        temperature=temperature,
+        poe_budget=poe_budget,
+        poe_used=poe_used,
+        firmware_latest=firmware_latest,
+        firmware_update=firmware_update,
     )
 
 
@@ -572,6 +662,10 @@ def device_from_integration(raw: dict) -> Device:
                 poe=as_bool(item.get("poe")) or as_bool(item.get("poeEnabled")),
                 poe_power=as_float(item.get("poePower")),
                 vlan=as_int(item.get("vlan"), 0) or None,
+                rx_errors=as_int(item.get("rxErrors") or item.get("rx_errors")),
+                tx_errors=as_int(item.get("txErrors") or item.get("tx_errors")),
+                rx_dropped=as_int(item.get("rxDropped") or item.get("rx_dropped")),
+                tx_dropped=as_int(item.get("txDropped") or item.get("tx_dropped")),
             )
         )
 
@@ -598,6 +692,9 @@ def device_from_integration(raw: dict) -> Device:
         )
 
     name = str(raw.get("name") or entry.get("name") or model or "UniFi device")
+    version, firmware_latest, firmware_update = _firmware_fields(raw)
+    cpu, memory, temperature = _device_metrics(raw)
+    poe_budget, poe_used = _poe_fields(raw, ports)
     return Device(
         mac=str(raw.get("mac") or raw.get("macAddress") or "").lower(),
         name=name,
@@ -606,12 +703,20 @@ def device_from_integration(raw: dict) -> Device:
         type=device_type,
         family=str(entry.get("family") or "other"),
         ip=str(raw.get("ipAddress") or raw.get("ip") or ""),
-        version=str(raw.get("firmwareVersion") or raw.get("version") or ""),
+        version=version,
         adopted=True,
         state=1 if str(raw.get("state") or "").upper() in ("ONLINE", "CONNECTED", "1", "") else 0,
         ports=ports,
         uplink=uplink,
         tags=[str(t) for t in raw.get("tags") or []],
+        uptime=as_int(raw.get("uptimeSec") or raw.get("uptime")),
+        cpu=cpu,
+        memory=memory,
+        temperature=temperature,
+        poe_budget=poe_budget,
+        poe_used=poe_used,
+        firmware_latest=firmware_latest,
+        firmware_update=firmware_update,
     )
 
 

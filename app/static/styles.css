@@ -535,9 +535,10 @@ body.report-open .canvas-head { display: none; }
   }
   body.report-open .report-body { padding: 0; max-width: none; }
   body.report-open .report-table-wrap { overflow: visible; border: 0; border-radius: 0; }
+  body.report-open .report-table { font-size: 8px; }
   body.report-open .report-table th { position: static; }
   body.report-open .report-table th,
-  body.report-open .report-table td { border: 1px solid #cbd5e1; }
+  body.report-open .report-table td { border: 1px solid #cbd5e1; padding: 4px 5px; white-space: normal; }
   body.report-open .report-summary { grid-template-columns: repeat(4, 1fr); }
   body.report-open .report-tile { background: #fff; }
   body.report-open .report-section h3 { break-after: avoid; }

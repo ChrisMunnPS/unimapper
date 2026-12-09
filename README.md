@@ -7,7 +7,7 @@ UniMapper pulls devices, uplinks, port tables, PoE state, LLDP neighbours and cl
 The app ships with a demo site, so it runs before you connect anything. It has a light/dark UI that follows the operating system until you choose a theme, then remembers your choice.
 
 ![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
-![version](https://img.shields.io/badge/version-0.4.0-16a34a)
+![version](https://img.shields.io/badge/version-0.5.0-16a34a)
 
 ## Quick start (demo)
 
@@ -142,17 +142,17 @@ Saved versions keep the **edited draw.io XML** plus the filters and the topology
 
 **Open site report** builds a support handover document from the same snapshot as the diagram. It is available to every signed-in role, because it only exposes information those people can already see in the diagram and its tooltips. It ignores the diagram filters and always covers the whole site.
 
-- **Health and WAN** — subsystem state, WAN address and ISP as reported by the controller.
+- **Health and WAN** — subsystem state, WAN address, ISP, latency and throughput as reported by the controller.
 - **Networks and VLANs** — purpose, subnet, gateway, DHCP range, DNS servers and domain per network.
 - **Wi-Fi SSIDs** — state, security mode, band, network/VLAN, guest and hidden flags, MAC filtering and clients per SSID.
 - **Firewall rules** — enabled/disabled state, action, scope, protocol, source, destination, ports and description. Zone-based policies are included where the controller exposes them.
-- **Device inventory** — model, IP, MAC, online state, firmware, uptime, uplink, port usage, PoE draw and tags.
+- **Device inventory** — model, IP, MAC, online state, firmware (including available updates), uptime, CPU/RAM load, temperature, uplink, port usage, PoE draw against budget, port errors/drops and tags.
 - **Client inventory** — hostname, IP, MAC, wired/Wi-Fi, the switch port or AP it uses, network, VLAN, SSID and signal.
-- **Support checks** — a short list of findings to confirm first: offline devices, open or WEP Wi-Fi, incomplete DHCP ranges and disabled firewall rules.
+- **Support checks** — a short list of findings to confirm first: offline devices, firmware updates, high temperatures, nearly full PoE budgets, open or WEP Wi-Fi, incomplete DHCP ranges and disabled firewall rules.
 
 **Print / PDF** uses your browser's print dialog with print-specific styling. **Download HTML** produces a standalone, self-contained page, and **Download Markdown** gives you a diffable text version for tickets or wikis. All three routes require a signed-in session.
 
-Legacy controllers are asked for `wlanconf`, `firewallrule`, `firewallgroup`, `firewallzone`, `firewallpolicy` and `stat/health`; a firmware that does not expose one of them simply leaves that section empty. The integration API is best-effort here, so use `AUTH_MODE=local` for complete Wi-Fi and firewall detail.
+Legacy controllers are asked for `wlanconf`, `firewallrule`, `firewallgroup`, `firewallzone`, `firewallpolicy` and `stat/health`; a firmware that does not expose one of them simply leaves that section empty. Health metrics come from `stat/device` (`system-stats`, `temperatures`, `total_max_power`, `total_used_power`, `upgradable` and `upgrade_to_firmware`) and are shown only when the model reports them. The integration API is best-effort here, so use `AUTH_MODE=local` for complete Wi-Fi, firewall and health detail.
 
 ## What the diagram contains
 
@@ -263,3 +263,4 @@ The core pipeline (normalisation, graph/filters/focus, layout, XML and SVG) is d
 - Icons are generic primitives, not Ubiquiti trademarks. A custom stencil pack can be added later.
 - Client limits keep large sites readable; aggregation nodes are planned.
 - Report completeness depends on firmware: Wi-Fi, firewall and health sections are empty when the controller does not expose those endpoints.
+- CPU, memory, temperature, PoE budget and update state are model-dependent; a device that does not report a value shows `—` rather than an estimate. Firmware update availability is only shown when the controller exposes upgrade metadata for that device.

@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import collect, report
 from app.controllers.demo import demo_snapshot
-from app.models import FirewallRule, Network, Snapshot, Wlan
+from app.models import Device, FirewallRule, Network, Port, Snapshot, Wlan
 
 
 class NetworkParsingTests(unittest.TestCase):
@@ -207,6 +207,8 @@ class HealthParsingTests(unittest.TestCase):
                     "num_guest": 1,
                     "latency": 4,
                     "uptime": 90061,
+                    "xput_down": 940.0,
+                    "xput_up": 120.5,
                 }
             ]
         )[0]
@@ -217,6 +219,103 @@ class HealthParsingTests(unittest.TestCase):
         self.assertEqual(health.uptime, 90061)
         self.assertIn("203.0.113.5", health.detail)
         self.assertIn("4 ms", health.detail)
+        self.assertIn("↓ 940 / ↑ 120 Mbps", health.detail)
+
+
+class DeviceHealthParsingTests(unittest.TestCase):
+    def test_legacy_health_metrics_and_errors(self):
+        raw = {
+            "mac": "AA:BB:CC:00:00:10",
+            "name": "SW-Health",
+            "model": "USL24P",
+            "type": "usw",
+            "ip": "10.0.0.2",
+            "version": "7.1.2",
+            "uptime": 90061,
+            "system-stats": {"cpu": "12.5", "mem": "48.0"},
+            "temperatures": [
+                {"name": "Board", "value": 55.0},
+                {"name": "CPU", "value": 61},
+            ],
+            "total_max_power": 95,
+            "total_used_power": 42.5,
+            "upgradable": True,
+            "upgrade_to_firmware": "7.1.5",
+            "port_table": [
+                {
+                    "port_idx": 1,
+                    "up": True,
+                    "rx_errors": 3,
+                    "tx_errors": 2,
+                    "rx_dropped": 1,
+                    "tx_dropped": 4,
+                }
+            ],
+        }
+        device = collect.device_from_legacy(raw, {})
+        self.assertEqual(device.cpu, 12.5)
+        self.assertEqual(device.memory, 48.0)
+        self.assertEqual(device.temperature, 61.0)
+        self.assertEqual(device.poe_budget, 95.0)
+        self.assertEqual(device.poe_used, 42.5)
+        self.assertEqual(device.firmware_latest, "7.1.5")
+        self.assertTrue(device.firmware_update)
+        port = device.ports[0]
+        self.assertEqual(port.errors, 5)
+        self.assertEqual(port.drops, 5)
+
+    def test_poe_falls_back_to_port_draw(self):
+        raw = {
+            "mac": "AA:BB:CC:00:00:11",
+            "name": "SW-PoE",
+            "model": "USL8P",
+            "type": "usw",
+            "total_max_power": 60,
+            "port_table": [
+                {"port_idx": 1, "up": True, "port_poe": True, "poe_enable": True, "poe_power": "6.5"},
+                {"port_idx": 2, "up": True, "port_poe": True, "poe_enable": True, "poe_power": "6.5"},
+            ],
+        }
+        device = collect.device_from_legacy(raw, {})
+        self.assertEqual(device.poe_budget, 60.0)
+        self.assertEqual(device.poe_used, 13.0)
+
+    def test_integration_health_metrics(self):
+        raw = {
+            "macAddress": "AA:BB:CC:00:00:12",
+            "model": "USW24",
+            "type": "usw",
+            "state": "ONLINE",
+            "firmwareVersion": "7.1.2",
+            "latestFirmwareVersion": "7.1.5",
+            "cpuUtilizationPct": 10,
+            "memoryUtilizationPct": 35,
+            "temperature": 49,
+            "uptimeSec": 3600,
+            "upgradable": True,
+        }
+        device = collect.device_from_integration(raw)
+        self.assertEqual(device.cpu, 10.0)
+        self.assertEqual(device.memory, 35.0)
+        self.assertEqual(device.temperature, 49.0)
+        self.assertEqual(device.uptime, 3600)
+        self.assertEqual(device.firmware_latest, "7.1.5")
+        self.assertTrue(device.firmware_update)
+
+    def test_general_temperature_and_latest_firmware_fallback(self):
+        raw = {
+            "mac": "AA:BB:CC:00:00:13",
+            "name": "AP",
+            "model": "U6PRO",
+            "type": "uap",
+            "version": "6.6.55",
+            "upgradeable": True,
+            "upgrade_to_firmware": "6.6.60",
+            "general_temperature": 44,
+        }
+        device = collect.device_from_legacy(raw, {})
+        self.assertEqual(device.temperature, 44.0)
+        self.assertTrue(device.firmware_update)
 
 
 class ReportTests(unittest.TestCase):
@@ -228,13 +327,63 @@ class ReportTests(unittest.TestCase):
             ["health", "checks", "networks", "wlans", "firewall", "devices", "clients"],
         )
         checks = next(section for section in data["sections"] if section["id"] == "checks")
-        self.assertEqual(checks["rows"], [["Firewall rule disabled", "Lab SSH", "LAN in · Allow"]])
+        self.assertEqual(
+            checks["rows"],
+            [
+                ["Firmware update", "UDM-Pro", "4.0.6 → 4.0.8"],
+                ["Firmware update", "SW-Core", "7.1.2 → 7.1.5"],
+                ["Firewall rule disabled", "Lab SSH", "LAN in · Allow"],
+            ],
+        )
+        summary = {item["label"]: item for item in data["summary"]}
+        self.assertEqual(summary["Firmware updates"]["value"], "2")
+        self.assertEqual(summary["Firmware updates"]["hint"], "updates available")
         summary = {item["label"]: item for item in data["summary"]}
         self.assertEqual(summary["Networks"]["value"], "3")
         self.assertEqual(summary["SSIDs"]["value"], "3")
         self.assertEqual(summary["Firewall rules"]["value"], "6")
         self.assertEqual(summary["PoE draw"]["value"], "52.0 W")
         self.assertEqual(data["meta"]["app"], "UniMapper")
+
+    def test_device_health_columns_and_checks(self):
+        device = Device(
+            mac="AA:BB:CC:00:00:20",
+            name="SW-Core",
+            model="USL24P",
+            model_name="Switch 24 PoE",
+            family="switch",
+            ip="10.0.0.2",
+            version="7.1.2",
+            cpu=12.4,
+            memory=50.2,
+            temperature=78.0,
+            poe_budget=100.0,
+            poe_used=95.0,
+            firmware_latest="7.1.5",
+            firmware_update=True,
+            ports=[Port(idx=1, up=True, rx_errors=2, tx_dropped=3)],
+            uptime=3600,
+        )
+        data = report.build_report(
+            Snapshot(site="default", site_name="Lab", devices=[device], health=[])
+        )
+        section = next(item for item in data["sections"] if item["id"] == "devices")
+        row = section["rows"][0]
+        headers = section["headers"]
+        self.assertEqual(row[headers.index("Firmware")], "7.1.2 → 7.1.5")
+        self.assertEqual(row[headers.index("Load")], "12% CPU · 50% RAM")
+        self.assertEqual(row[headers.index("Temp")], "78 °C")
+        self.assertEqual(row[headers.index("PoE")], "95.0 / 100 W (95%)")
+        self.assertEqual(row[headers.index("Errors")], "2 err · 3 drop")
+        checks = next(
+            item for item in data["sections"] if item["id"] == "checks"
+        )["rows"]
+        self.assertEqual(
+            [check[0] for check in checks],
+            ["Firmware update", "High temperature", "PoE budget nearly full"],
+        )
+        self.assertEqual(checks[0][2], "7.1.2 → 7.1.5")
+        self.assertEqual(checks[1][2], "78 °C")
 
     def test_no_health_section_without_health(self):
         snapshot = Snapshot(site="default", site_name="Lab", health=[])

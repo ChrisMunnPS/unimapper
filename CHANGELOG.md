@@ -6,6 +6,22 @@ All notable changes to UniMapper are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
+### Added
+
+- **Device health and firmware visibility**: CPU, memory, temperature, PoE draw
+  and budget, port error/drop counters, uptime and firmware-update state are
+  collected from `stat/device` and shown in the site report.
+- The device inventory table gains **Load**, **Temp**, **Errors** and
+  firmware-update columns, and PoE now shows draw against budget.
+- **Support checks** flag available firmware updates, high temperatures and PoE
+  budgets at 90% or more. Health and WAN also shows upload/download throughput.
+- draw.io device tooltips show load, temperature, PoE and update state without
+  changing the diagram layout.
+- Integration-API devices now carry uptime, CPU/memory, temperature and
+  firmware fields when the payload provides them.
+
 ## [0.4.0] - 2026-12-08
 
 ### Added

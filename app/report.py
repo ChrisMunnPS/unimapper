@@ -98,6 +98,56 @@ def _client_via(client: Client, device_names: dict[str, str]) -> str:
     return ap or "Wireless"
 
 
+def _firmware_label(device) -> str:
+    version = _text(device.version)
+    latest = (device.firmware_latest or "").strip()
+    if device.firmware_update:
+        if latest and latest != device.version:
+            return f"{version} → {latest}" if device.version else f"Update to {latest}"
+        return f"{version} · update available" if device.version else "Update available"
+    return version
+
+
+def _load_label(device) -> str:
+    bits = []
+    if device.cpu is not None:
+        bits.append(f"{device.cpu:.0f}% CPU")
+    if device.memory is not None:
+        bits.append(f"{device.memory:.0f}% RAM")
+    return " · ".join(bits) or "—"
+
+
+def _temperature_label(device) -> str:
+    return f"{device.temperature:.0f} °C" if device.temperature else "—"
+
+
+def _device_poe_used(device) -> float:
+    if device.poe_used:
+        return device.poe_used
+    return sum(float(port.poe_power or 0.0) for port in device.ports)
+
+
+def _poe_label(device) -> str:
+    used = _device_poe_used(device)
+    if device.poe_budget:
+        percent = used / device.poe_budget * 100 if device.poe_budget else 0
+        return f"{used:.1f} / {device.poe_budget:.0f} W ({percent:.0f}%)"
+    if used:
+        return f"{used:.1f} W"
+    return "—"
+
+
+def _port_health_label(device) -> str:
+    errors = sum(port.errors for port in device.ports)
+    drops = sum(port.drops for port in device.ports)
+    bits = []
+    if errors:
+        bits.append(f"{errors:,} err")
+    if drops:
+        bits.append(f"{drops:,} drop")
+    return " · ".join(bits) or "—"
+
+
 def _section(
     section_id: str,
     title: str,
@@ -125,6 +175,26 @@ def _support_checks(snapshot: Snapshot) -> list[list[str]]:
                     state,
                     device.name or device.mac,
                     f"{_text(device.model_name or device.model)} · {_text(device.ip)}",
+                ]
+            )
+        if device.firmware_update:
+            detail = (
+                f"{_text(device.version)} → {device.firmware_latest}"
+                if device.firmware_latest and device.firmware_latest != device.version
+                else "update available"
+            )
+            checks.append(["Firmware update", device.name or device.mac, detail])
+        if device.temperature is not None and device.temperature >= 75:
+            checks.append(
+                ["High temperature", device.name or device.mac, _temperature_label(device)]
+            )
+        used = _device_poe_used(device)
+        if device.poe_budget and used / device.poe_budget >= 0.9:
+            checks.append(
+                [
+                    "PoE budget nearly full",
+                    device.name or device.mac,
+                    f"{used:.1f} / {device.poe_budget:.0f} W",
                 ]
             )
     for wlan in snapshot.wlans:
@@ -179,11 +249,8 @@ def build_report(snapshot: Snapshot) -> dict:
     online_devices = sum(1 for device in snapshot.devices if device.online)
     wired_clients = sum(1 for client in snapshot.clients if client.wired)
     wireless_clients = len(snapshot.clients) - wired_clients
-    poe_watts = sum(
-        float(port.poe_power or 0.0)
-        for device in snapshot.devices
-        for port in device.ports
-    )
+    poe_watts = sum(_device_poe_used(device) for device in snapshot.devices)
+    poe_budget = sum(device.poe_budget for device in snapshot.devices)
     poe_ports = sum(
         1
         for device in snapshot.devices
@@ -192,6 +259,7 @@ def build_report(snapshot: Snapshot) -> dict:
     )
     enabled_wlans = sum(1 for wlan in snapshot.wlans if wlan.enabled)
     enabled_rules = sum(1 for rule in snapshot.firewall_rules if rule.enabled)
+    firmware_updates = sum(1 for device in snapshot.devices if device.firmware_update)
     health_issues = sum(
         1
         for item in snapshot.health
@@ -225,19 +293,23 @@ def build_report(snapshot: Snapshot) -> dict:
             "hint": f"{enabled_rules} enabled",
         },
         {
+            "label": "Firmware updates",
+            "value": str(firmware_updates),
+            "hint": "updates available" if firmware_updates else "all current",
+        },
+        {
             "label": "PoE draw",
             "value": f"{poe_watts:.1f} W",
-            "hint": f"{poe_ports} powered port(s)",
+            "hint": (
+                f"of {poe_budget:.0f} W budget"
+                if poe_budget
+                else f"{poe_ports} powered port(s)"
+            ),
         },
         {
             "label": "Health checks",
             "value": str(health_issues),
             "hint": "warnings or errors" if health_issues else "all clear",
-        },
-        {
-            "label": "Report warnings",
-            "value": str(len(snapshot.warnings)),
-            "hint": "data-quality notes" if snapshot.warnings else "none",
         },
     ]
 
@@ -382,7 +454,7 @@ def build_report(snapshot: Snapshot) -> dict:
     device_section = _section(
         "devices",
         "Device inventory",
-        "Adoption state, firmware, uplink, port usage and PoE draw.",
+        "Adoption state, firmware, load, temperature, uplink, port health and PoE draw.",
         [
             "Device",
             "Model",
@@ -391,9 +463,12 @@ def build_report(snapshot: Snapshot) -> dict:
             "State",
             "Firmware",
             "Uptime",
+            "Load",
+            "Temp",
             "Uplink",
             "Ports",
             "PoE",
+            "Errors",
             "Tags",
         ],
         [
@@ -403,19 +478,18 @@ def build_report(snapshot: Snapshot) -> dict:
                 _text(device.ip),
                 _text(device.mac.upper()),
                 "Online" if device.online else "Offline",
-                _text(device.version),
+                _firmware_label(device),
                 _uptime(device.uptime),
+                _load_label(device),
+                _temperature_label(device),
                 _device_uplink(device, device_names),
                 (
                     f"{sum(1 for port in device.ports if port.up)}/{len(device.ports)} up"
                     if device.ports
                     else "—"
                 ),
-                (
-                    f"{sum(float(port.poe_power or 0.0) for port in device.ports):.1f} W"
-                    if any(float(port.poe_power or 0.0) > 0 for port in device.ports)
-                    else "—"
-                ),
+                _poe_label(device),
+                _port_health_label(device),
                 ", ".join(device.tags) if device.tags else "—",
             ]
             for device in sorted(

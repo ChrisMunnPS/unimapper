@@ -393,6 +393,22 @@ def _tooltip(node: Node) -> str:
         f"{meta.get('panel_ports', 0)} ports",
         "online" if meta.get("online") else "offline",
     ]
+    load = []
+    if meta.get("cpu") is not None:
+        load.append(f"{meta['cpu']:.0f}% cpu")
+    if meta.get("memory") is not None:
+        load.append(f"{meta['memory']:.0f}% ram")
+    if load:
+        bits.append(" / ".join(load))
+    if meta.get("temperature") is not None:
+        bits.append(f"{meta['temperature']:.0f}°C")
+    if meta.get("firmware_update"):
+        latest = meta.get("firmware_latest")
+        bits.append(f"update {latest}" if latest else "update available")
+    if meta.get("poe_budget"):
+        bits.append(
+            f"poe {meta.get('poe_used') or 0:.0f}/{meta['poe_budget']:.0f}W"
+        )
     if meta.get("tags"):
         bits.append("tags=" + ",".join(meta["tags"]))
     return f"{node.mac} · " + " · ".join(b for b in bits if b)

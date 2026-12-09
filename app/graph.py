@@ -124,6 +124,13 @@ def _device_node(dev: Device, ports_on_devices: bool = True) -> Node:
             "tags": list(dev.tags),
             "panel_ports": len(dev.ports),
             "uplink_type": dev.uplink.type if dev.uplink else "",
+            "cpu": dev.cpu,
+            "memory": dev.memory,
+            "temperature": dev.temperature,
+            "poe_used": dev.poe_used,
+            "poe_budget": dev.poe_budget,
+            "firmware_latest": dev.firmware_latest,
+            "firmware_update": dev.firmware_update,
         },
     )
 

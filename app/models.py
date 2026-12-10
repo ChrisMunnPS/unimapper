@@ -24,6 +24,16 @@ class Port:
     network_id: str = ""
     vlan: Optional[int] = None
     portconf: str = ""
+    # Human-readable port profile ("Trunk-All", "AP-PoE"). Kept separate from
+    # the controller id so the diagram can show something operators recognise.
+    profile: str = ""
+    # 802.1Q tagged VLANs. A non-empty list marks the port as a trunk.
+    tagged_vlans: list[int] = field(default_factory=list)
+    disabled: bool = False
+    # forwarding | blocking | discarding | learning | listening | disabled
+    stp_state: str = ""
+    # LAG name when the port is a member of an aggregated link.
+    lag: str = ""
     rx_errors: int = 0
     tx_errors: int = 0
     rx_dropped: int = 0
@@ -49,6 +59,8 @@ class Uplink:
     speed: int = 0
     media: str = ""
     rssi: Optional[int] = None
+    # LAG name when the uplink is carried by an aggregated link.
+    lag: str = ""
 
 
 @dataclass

@@ -167,6 +167,38 @@ def _port_health_label(device) -> str:
     return " · ".join(bits) or "—"
 
 
+def _ports_label(device) -> str:
+    if not device.ports:
+        return "-"
+    up = sum(1 for port in device.ports if port.up)
+    trunk = sum(1 for port in device.ports if port.tagged_vlans)
+    lag = sum(1 for port in device.ports if port.lag)
+    blocked = sum(
+        1
+        for port in device.ports
+        if (port.stp_state or "").lower() in ("blocking", "discarding")
+    )
+    disabled = sum(1 for port in device.ports if port.disabled)
+    bits = [f"{up}/{len(device.ports)} up"]
+    if trunk:
+        bits.append(f"{trunk} trunk port" + ("" if trunk == 1 else "s"))
+    if lag:
+        bits.append(f"{lag} LAG member" + ("" if lag == 1 else "s"))
+    if blocked:
+        bits.append(f"{blocked} blocked")
+    if disabled:
+        bits.append(f"{disabled} disabled")
+    vlans: set[int] = set()
+    for port in device.ports:
+        if port.vlan is not None:
+            vlans.add(int(port.vlan))
+        for tagged in port.tagged_vlans:
+            vlans.add(int(tagged))
+    if vlans:
+        bits.append("VLANs " + ",".join(str(vlan) for vlan in sorted(vlans)))
+    return " · ".join(bits)
+
+
 def _section(
     section_id: str,
     title: str,
@@ -833,11 +865,7 @@ def build_report(snapshot: Snapshot) -> dict:
                 _load_label(device),
                 _temperature_label(device),
                 _device_uplink(device, device_names),
-                (
-                    f"{sum(1 for port in device.ports if port.up)}/{len(device.ports)} up"
-                    if device.ports
-                    else "—"
-                ),
+                _ports_label(device),
                 _poe_label(device),
                 _port_health_label(device),
                 ", ".join(device.tags) if device.tags else "—",

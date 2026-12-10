@@ -189,6 +189,7 @@ def _uplink_label(
     uplink_type: str,
     rssi: Optional[int],
     ports_on_devices: bool = True,
+    lag: str = "",
 ) -> str:
     if uplink_type == "wireless":
         return "Wireless" + (f" · {rssi} dBm" if rssi is not None else "")
@@ -197,6 +198,8 @@ def _uplink_label(
     idx = dev.uplink.remote_port if dev.uplink else None
     port = _port(parent, idx) if idx else None
     parts: list[str] = []
+    if lag:
+        parts.append(lag if lag.upper().startswith("LAG") else f"LAG {lag}")
     if labels == "ports" and idx and not ports_on_devices:
         parts.append(f"Port {idx}")
     speed = port.speed if port and port.speed else (dev.uplink.speed if dev.uplink else 0)
@@ -296,6 +299,17 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
                     remote_idx = neighbor.local_port
                     break
         parent_port = _port(parent, remote_idx) if remote_idx else None
+        child_port = _port(dev, uplink.port_idx) if uplink.port_idx else None
+        lag = (
+            uplink.lag
+            or (child_port.lag if child_port else "")
+            or (parent_port.lag if parent_port else "")
+        )
+        blocked = any(
+            panels.is_blocked(port)
+            for port in (child_port, parent_port)
+            if port is not None
+        )
         if uplink_type == "wireless":
             kind = "wireless"
         elif parent_port and (
@@ -318,10 +332,12 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
                     uplink_type,
                     uplink.rssi,
                     filters.ports_on_devices,
+                    lag,
                 ),
                 kind=kind,
                 source_port=remote_idx,
                 target_port=uplink.port_idx,
+                meta={"lag": lag, "blocked": blocked},
             )
         )
 
@@ -541,6 +557,12 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
     by_family: dict[str, int] = {}
     for node in device_nodes:
         by_family[node.kind] = by_family.get(node.kind, 0) + 1
+    port_roles = panels.port_role_counts(
+        port
+        for node in graph.nodes
+        if node.kind in ("switch", "gateway")
+        for port in node.ports
+    )
     graph.stats = {
         "nodes": len(graph.nodes),
         "edges": len(graph.edges),
@@ -553,6 +575,12 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
         "online_devices": sum(1 for n in device_nodes if n.meta.get("online")),
         "offline_devices": sum(1 for n in device_nodes if not n.meta.get("online")),
         "by_family": by_family,
+        "vlan_count": len(port_roles["vlans"]),
+        "vlans": port_roles["vlans"],
+        "trunk_ports": port_roles["trunk"],
+        "lag_ports": port_roles["lag"],
+        "blocked_ports": port_roles["blocked"],
+        "disabled_ports": port_roles["disabled"],
         "collapsed_groups": collapsed_groups,
         "collapsed_clients": collapsed_clients,
         "hidden_clients": hidden_by_limit + hidden_by_port,

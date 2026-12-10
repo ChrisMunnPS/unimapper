@@ -108,6 +108,7 @@ class IntegrationClient(ControllerClient):
             self._legacy_get(f"/api/s/{site_id}/rest/firewallzone"),
             self._legacy_get(f"/api/s/{site_id}/rest/firewallpolicy"),
             self._legacy_get(f"/api/s/{site_id}/stat/health"),
+            self._legacy_get(f"/api/s/{site_id}/rest/portconf"),
         )
         devices_payload, clients_payload = payloads[0], payloads[1]
         if not isinstance(devices_payload, dict) or not isinstance(clients_payload, dict):
@@ -118,10 +119,22 @@ class IntegrationClient(ControllerClient):
             payload.get("data") if isinstance(payload, dict) else []
             for payload in payloads[2:]
         ]
-        networks_raw, wlans_raw, rules_raw, groups_raw, zones_raw, policies_raw, health_raw = extra
+        (
+            networks_raw,
+            wlans_raw,
+            rules_raw,
+            groups_raw,
+            zones_raw,
+            policies_raw,
+            health_raw,
+            portconf_raw,
+        ) = extra
         networks = collect.networks_from_legacy(networks_raw or [])
         net_by_id = {net.id: net for net in networks}
-        devices = [collect.device_from_legacy(raw, net_by_id) for raw in devices_raw]
+        portconf_names = collect.portconf_names_from_legacy(portconf_raw or [])
+        devices = [
+            collect.device_from_legacy(raw, net_by_id, portconf_names) for raw in devices_raw
+        ]
         clients = [collect.client_from_legacy(raw, net_by_id) for raw in clients_raw]
         wlans = collect.wlans_from_legacy(wlans_raw or [], net_by_id)
         group_names = collect.firewall_groups_from_legacy(groups_raw or [])

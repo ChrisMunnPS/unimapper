@@ -173,7 +173,9 @@ class LegacyClient(ControllerClient):
         except ValueError:
             return {}
 
-    async def _fetch_all(self) -> tuple[list, list, list, list, list, list, list, list, list, dict]:
+    async def _fetch_all(
+        self,
+    ) -> tuple[list, list, list, list, list, list, list, list, list, list, dict]:
         sites = (await self._get("/api/self/sites")).get("data") or []
         site = _pick_site(sites, self.site_pref)
         if not site:
@@ -189,6 +191,7 @@ class LegacyClient(ControllerClient):
             self._get_optional(f"/api/s/{site_id}/rest/firewallzone"),
             self._get_optional(f"/api/s/{site_id}/rest/firewallpolicy"),
             self._get_optional(f"/api/s/{site_id}/stat/health"),
+            self._get_optional(f"/api/s/{site_id}/rest/portconf"),
         )
         data = [
             payload.get("data") or [] if isinstance(payload, dict) else []
@@ -217,11 +220,15 @@ class LegacyClient(ControllerClient):
             zones_raw,
             policies_raw,
             health_raw,
+            portconf_raw,
             site,
         ) = await self._fetch_all()
         networks = collect.networks_from_legacy(networks_raw)
         net_by_id = {net.id: net for net in networks}
-        devices = [collect.device_from_legacy(raw, net_by_id) for raw in devices_raw]
+        portconf_names = collect.portconf_names_from_legacy(portconf_raw)
+        devices = [
+            collect.device_from_legacy(raw, net_by_id, portconf_names) for raw in devices_raw
+        ]
         clients = [collect.client_from_legacy(raw, net_by_id) for raw in clients_raw]
         wlans = collect.wlans_from_legacy(wlans_raw, net_by_id)
         group_names = collect.firewall_groups_from_legacy(groups_raw)

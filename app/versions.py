@@ -45,6 +45,11 @@ def snapshot_revision(snapshot: Snapshot) -> str:
                         round(float(port.poe_power), 3),
                         port.network_id,
                         port.vlan,
+                        port.profile,
+                        list(port.tagged_vlans),
+                        port.disabled,
+                        port.stp_state,
+                        port.lag,
                     ]
                     for port in sorted(device.ports, key=lambda item: item.idx)
                 ],
@@ -56,6 +61,7 @@ def snapshot_revision(snapshot: Snapshot) -> str:
                     device.uplink.remote_port,
                     device.uplink.type,
                     device.uplink.speed,
+                    device.uplink.lag,
                 ],
                 "lldp": [
                     [(neighbor.mac or "").lower(), neighbor.name, neighbor.port, neighbor.local_port]

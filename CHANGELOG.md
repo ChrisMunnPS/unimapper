@@ -6,6 +6,35 @@ All notable changes to UniMapper are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-10
+
+### Added
+
+- **Switch port profiles and VLANs**: legacy `port_table` ports now carry the
+  native network and tagged VLANs (`tagged_networkconf_ids`), plus the resolved
+  port-profile name from `/rest/portconf`. The integration adapter maps the
+  equivalent `taggedVlans`/`portProfile` fields. Trunks show a blue cap; access
+  ports show a VLAN colour band.
+- **LAG and STP state**: aggregated ports are detected from `lags`,
+  `op_mode=aggregate`/`aggregate_members`, or `aggregated_by`; LAG members carry
+  a teal band, LAG uplinks draw thicker and teal, and the edge label includes
+  the LAG name. `stp_state` is normalised from numeric codes, STP-blocked ports
+  get a red outline, and STP-blocked uplinks are dashed red.
+- **Disabled ports** are dashed and greyed in both draw.io and the SVG preview.
+- The filter picker annotates ports with trunk, LAG, STP-blocked, disabled and
+  access-VLAN state, and the summary panel reports VLAN, trunk, LAG, blocked and
+  disabled counts.
+- The legend gains **LAG**, **Trunk**, **Access VLAN**, **STP blocked** and
+  **Disabled** entries; the report device inventory's Ports column summarises
+  the same roles.
+- Demo data now exercises a two-port LAG between the gateway and core switch,
+  trunk uplinks, an STP-blocked port and a disabled port.
+
+### Fixed
+
+- The report Ports column counts port errors explicitly instead of relying on a
+  stale local.
+
 ## [0.8.0] - 2026-12-10
 
 ### Added

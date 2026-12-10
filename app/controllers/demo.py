@@ -39,10 +39,20 @@ def _ports(
     network_id: str = "net-default",
     sfp: set[int] | None = None,
     speed: int = 1000,
+    trunks: dict[int, list[int]] | None = None,
+    profiles: dict[int, str] | None = None,
+    disabled: set[int] | None = None,
+    stp: dict[int, str] | None = None,
+    lags: dict[int, str] | None = None,
 ) -> list[Port]:
     up = up or set()
     poe = poe or set()
     sfp = sfp or set()
+    trunks = trunks or {}
+    profiles = profiles or {}
+    disabled = disabled or set()
+    stp = stp or {}
+    lags = lags or {}
     out: list[Port] = []
     for i in range(1, count + 1):
         is_sfp = i in sfp
@@ -58,6 +68,11 @@ def _ports(
                 poe_mode="auto" if i in poe else "",
                 network_id=network_id,
                 vlan=vlan,
+                profile=profiles.get(i, ""),
+                tagged_vlans=list(trunks.get(i, [])),
+                disabled=i in disabled,
+                stp_state=stp.get(i, ""),
+                lag=lags.get(i, ""),
             )
         )
     return out
@@ -264,7 +279,13 @@ def demo_snapshot() -> Snapshot:
         "UDMPRO",
         "udm",
         "10.0.0.1",
-        ports=_ports(9, up={1, 2, 9}, speed=2500),
+        ports=_ports(
+            9,
+            up={1, 2, 3, 9},
+            speed=2500,
+            profiles={1: "LAG-Core", 3: "LAG-Core", 9: "Uplink"},
+            lags={1: "LAG-Core", 3: "LAG-Core"},
+        ),
         version="4.0.6",
         tags=["core"],
         cpu=18.4,
@@ -282,11 +303,37 @@ def demo_snapshot() -> Snapshot:
         "10.0.0.2",
         ports=_ports(
             26,
-            up={1, 5, 6, 7, 12, 13, 20, 21, 24, 25},
+            up={1, 2, 5, 6, 7, 8, 12, 13, 20, 21, 24, 25},
             poe={1, 5, 6, 7, 12},
             sfp={25, 26},
+            trunks={8: [10, 20], 25: [1, 10, 20, 30], 26: [1, 10, 20, 30]},
+            profiles={
+                1: "LAG-Core",
+                2: "LAG-Core",
+                5: "AP-PoE",
+                6: "AP-PoE",
+                7: "AP-PoE",
+                8: "Trunk-All",
+                12: "Access-PoE",
+                13: "Access",
+                20: "Access",
+                21: "Access",
+                24: "Access",
+                25: "Trunk-All",
+                26: "Trunk-All",
+            },
+            disabled={26},
+            stp={8: "blocking"},
+            lags={1: "LAG-Core", 2: "LAG-Core"},
         ),
-        uplink=Uplink(parent_mac=UDM, port_idx=1, remote_port=1, speed=2500, media="GE"),
+        uplink=Uplink(
+            parent_mac=UDM,
+            port_idx=1,
+            remote_port=1,
+            speed=2500,
+            media="GE",
+            lag="LAG-Core",
+        ),
         lldp=[
             LldpNeighbor(
                 mac="aa:bb:cc:00:11:22",
@@ -311,7 +358,16 @@ def demo_snapshot() -> Snapshot:
         "USL8P",
         "usw",
         "10.0.0.3",
-        ports=_ports(8, up={1, 3, 4}, poe={1, 3}, vlan=20, network_id="net-iot"),
+        ports=_ports(
+            8,
+            up={1, 3, 4, 8},
+            poe={1, 3},
+            vlan=20,
+            network_id="net-iot",
+            profiles={1: "Uplink", 3: "AP-PoE", 4: "Access", 8: "Trunk-All"},
+            trunks={8: [1, 20, 30]},
+            stp={8: "blocking"},
+        ),
         uplink=Uplink(parent_mac=UDM, port_idx=1, remote_port=2, speed=1000, media="GE"),
         tags=["office"],
         cpu=8.1,
@@ -327,7 +383,14 @@ def demo_snapshot() -> Snapshot:
         "USWFLEX",
         "usw",
         "10.0.0.12",
-        ports=_ports(5, up={1, 2}, poe={2}, vlan=20, network_id="net-iot"),
+        ports=_ports(
+            5,
+            up={1, 2},
+            poe={2},
+            vlan=20,
+            network_id="net-iot",
+            profiles={1: "Uplink", 2: "Camera-PoE"},
+        ),
         uplink=Uplink(parent_mac=SW_A, port_idx=1, remote_port=12, speed=1000, media="GE"),
         tags=["attic"],
         cpu=6.2,
@@ -343,7 +406,7 @@ def demo_snapshot() -> Snapshot:
         "U6ENT",
         "uap",
         "10.0.0.4",
-        ports=_ports(1, up={1}, speed=2500),
+        ports=_ports(1, up={1}, speed=2500, profiles={1: "AP"}),
         uplink=Uplink(parent_mac=SW_A, port_idx=1, remote_port=5, speed=2500, media="GE"),
         tags=["lobby"],
         cpu=11.5,
@@ -357,7 +420,7 @@ def demo_snapshot() -> Snapshot:
         "U6PRO",
         "uap",
         "10.0.0.5",
-        ports=_ports(1, up={1}),
+        ports=_ports(1, up={1}, profiles={1: "AP"}),
         uplink=Uplink(parent_mac=SW_A, port_idx=1, remote_port=6, speed=1000, media="GE"),
         tags=["office"],
         cpu=9.2,
@@ -371,7 +434,7 @@ def demo_snapshot() -> Snapshot:
         "U6MESH",
         "uap",
         "10.0.0.6",
-        ports=_ports(1, up={1}),
+        ports=_ports(1, up={1}, profiles={1: "AP"}),
         uplink=Uplink(parent_mac=SW_FLEX, port_idx=1, remote_port=2, speed=1000, media="GE"),
         tags=["attic"],
         cpu=7.4,
@@ -385,7 +448,7 @@ def demo_snapshot() -> Snapshot:
         "U7PRO",
         "uap",
         "10.0.0.7",
-        ports=_ports(1, up={1}, speed=2500),
+        ports=_ports(1, up={1}, speed=2500, profiles={1: "AP"}),
         uplink=Uplink(parent_mac=SW_B, port_idx=1, remote_port=3, speed=1000, media="GE"),
         tags=["guest"],
         cpu=12.8,

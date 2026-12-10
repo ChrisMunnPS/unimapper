@@ -114,3 +114,71 @@ def port_fill(up: bool, media: str = "", poe: bool = False) -> str:
     if poe:
         return "#f59e0b"
     return "#22c55e"
+
+
+# Port-role overlays. Keeping the colours and predicates here means the
+# draw.io export, the SVG preview and the legend cannot drift apart.
+TRUNK_COLOUR = "#2563eb"
+LAG_COLOUR = "#0f766e"
+BLOCKED_COLOUR = "#dc2626"
+DISABLED_COLOUR = "#64748b"
+DISABLED_FILL = "#cbd5e1"
+VLAN_COLOURS = (
+    "#0ea5e9",
+    "#f59e0b",
+    "#ec4899",
+    "#8b5cf6",
+    "#22c55e",
+    "#a21caf",
+    "#0284c7",
+    "#eab308",
+    "#6366f1",
+    "#84cc16",
+    "#06b6d4",
+    "#d946ef",
+)
+
+
+def vlan_colour(vlan: int | None) -> str:
+    if vlan is None:
+        return DISABLED_COLOUR
+    if int(vlan) == 1:
+        return DISABLED_COLOUR
+    return VLAN_COLOURS[int(vlan) % len(VLAN_COLOURS)]
+
+
+def is_trunk(port) -> bool:
+    return bool(getattr(port, "tagged_vlans", None))
+
+
+def is_lag(port) -> bool:
+    return bool(getattr(port, "lag", ""))
+
+
+def is_blocked(port) -> bool:
+    return str(getattr(port, "stp_state", "") or "").lower() in ("blocking", "discarding")
+
+
+def is_disabled(port) -> bool:
+    return bool(getattr(port, "disabled", False))
+
+
+def port_role_counts(ports) -> dict:
+    counts = {"trunk": 0, "lag": 0, "blocked": 0, "disabled": 0}
+    vlans: set[int] = set()
+    for port in ports or []:
+        if is_trunk(port):
+            counts["trunk"] += 1
+        if is_lag(port):
+            counts["lag"] += 1
+        if is_blocked(port):
+            counts["blocked"] += 1
+        if is_disabled(port):
+            counts["disabled"] += 1
+        vlan = getattr(port, "vlan", None)
+        if vlan is not None:
+            vlans.add(int(vlan))
+        for tagged in getattr(port, "tagged_vlans", []) or []:
+            vlans.add(int(tagged))
+    counts["vlans"] = sorted(vlans)
+    return counts

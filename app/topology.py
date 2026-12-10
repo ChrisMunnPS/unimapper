@@ -61,6 +61,12 @@ def filter_options(
                     "speed": int(port.speed or 0),
                     "media": port.media,
                     "poe": bool(port.poe),
+                    "vlan": port.vlan,
+                    "profile": port.profile,
+                    "tagged_vlans": list(port.tagged_vlans),
+                    "disabled": bool(port.disabled),
+                    "stp_state": port.stp_state,
+                    "lag": port.lag,
                     "clients": len(members),
                     "samples": [
                         member.hostname or member.ip or member.mac for member in members[:3]

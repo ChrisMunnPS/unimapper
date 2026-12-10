@@ -197,6 +197,26 @@
     if (s.hidden_devices) detail.push(`${s.hidden_devices} device(s) hidden`);
     if (s.offline_devices) detail.push(`${s.offline_devices} offline device(s)`);
     $("summaryDetail").textContent = detail.join(" · ");
+
+    const switching = [];
+    if (s.vlan_count) {
+      switching.push(`${s.vlan_count} VLAN${s.vlan_count === 1 ? "" : "s"}`);
+    }
+    if (s.trunk_ports) {
+      switching.push(`${s.trunk_ports} trunk port${s.trunk_ports === 1 ? "" : "s"}`);
+    }
+    if (s.lag_ports) {
+      switching.push(`${s.lag_ports} LAG member${s.lag_ports === 1 ? "" : "s"}`);
+    }
+    if (s.blocked_ports) {
+      switching.push(`${s.blocked_ports} STP blocked`);
+    }
+    if (s.disabled_ports) {
+      switching.push(`${s.disabled_ports} disabled`);
+    }
+    const switchingLine = $("summarySwitching");
+    switchingLine.textContent = switching.length ? `Switching: ${switching.join(" · ")}` : "";
+    switchingLine.classList.toggle("hidden", !switching.length);
   }
 
   function nodeEl(tag, className, text) {
@@ -307,10 +327,20 @@
         for (const port of ports) {
           const key = `${device.mac}:${port.idx}`;
           const line = nodeEl("div", "port-filter");
+          const roleBits = [];
+          if (port.profile) roleBits.push(port.profile);
+          if (port.lag) roleBits.push("LAG");
+          if ((port.tagged_vlans || []).length) roleBits.push("trunk");
+          if (["blocking", "discarding"].includes(String(port.stp_state || "").toLowerCase())) {
+            roleBits.push("STP blocked");
+          }
+          if (port.disabled) roleBits.push("disabled");
+          if (port.vlan && port.vlan !== 1) roleBits.push(`VLAN ${port.vlan}`);
+          const suffix = roleBits.length ? ` · ${roleBits.join(" · ")}` : "";
           const label = nodeEl(
             "span",
             "port-label",
-            `${port.name || `Port ${port.idx}`} · ${port.clients} client${port.clients === 1 ? "" : "s"}`
+            `${port.name || `Port ${port.idx}`} · ${port.clients} client${port.clients === 1 ? "" : "s"}${suffix}`
           );
           if (port.samples && port.samples.length) label.title = port.samples.join(", ");
           const select = document.createElement("select");

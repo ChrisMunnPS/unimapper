@@ -13,7 +13,7 @@ from typing import Iterable
 
 from app import __version__, icons, legend, panels
 from app.graph import INTERNET_ID
-from app.models import Edge, Graph, Node
+from app.models import Edge, Graph, Node, Port
 
 DRAWIO_VERSION = "32.8.0"
 
@@ -112,14 +112,14 @@ def _emit_node(root: ET.Element, node: Node) -> None:
 
     if icons.has_icon(node):
         _emit_icon(root, node)
-    for idx, port in enumerate(node.ports, start=1):
-        _emit_port(root, node, port.idx or idx, port.up, port.media, port.poe)
+    for port in node.ports:
+        _emit_port(root, node, port)
     if node.kind == "gateway":
         _emit_gateway_wan(root, node)
         # LAN slots are drawn even when the controller omits the port table.
         if not node.ports:
             for idx in range(1, panels.GATEWAY_LAN_PORTS + 1):
-                _emit_port(root, node, idx, False, "GE", False)
+                _emit_port(root, node, Port(idx=idx, up=False, media="GE"))
     if node.kind == "ap" and not icons.has_icon(node):
         _emit_ap_led(root, node)
     if node.kind == "nvr" and not icons.has_icon(node):
@@ -166,7 +166,8 @@ def _emit_icon(root: ET.Element, node: Node) -> None:
     )
 
 
-def _emit_port(root: ET.Element, node: Node, idx: int, up: bool, media: str, poe: bool) -> None:
+def _emit_port(root: ET.Element, node: Node, port: Port) -> None:
+    idx = port.idx
     if node.kind == "gateway" and idx > panels.GATEWAY_LAN_PORTS:
         return
     if node.kind == "switch":
@@ -184,6 +185,19 @@ def _emit_port(root: ET.Element, node: Node, idx: int, up: bool, media: str, poe
         h = 7.0
     else:
         return
+
+    fill = panels.port_fill(port.up, port.media, port.poe)
+    stroke = "#0f172a"
+    stroke_width = 0.5
+    extras = ""
+    if panels.is_disabled(port):
+        fill = panels.DISABLED_FILL
+        stroke = panels.DISABLED_COLOUR
+        extras = "dashed=1;dashPattern=2 2;"
+    elif panels.is_blocked(port):
+        stroke = panels.BLOCKED_COLOUR
+        stroke_width = 1.5
+
     cell = ET.SubElement(
         root,
         "mxCell",
@@ -192,8 +206,8 @@ def _emit_port(root: ET.Element, node: Node, idx: int, up: bool, media: str, poe
             "value": "",
             "style": (
                 "rounded=0;html=1;absoluteArcSize=1;"
-                f"fillColor={panels.port_fill(up, media, poe)};"
-                "strokeColor=#0f172a;strokeWidth=0.5;"
+                f"fillColor={fill};strokeColor={stroke};strokeWidth={stroke_width:g};"
+                f"{extras}"
             ),
             "vertex": "1",
             "parent": node.id,
@@ -204,6 +218,66 @@ def _emit_port(root: ET.Element, node: Node, idx: int, up: bool, media: str, poe
         cell,
         "mxGeometry",
         {"x": _num(x), "y": _num(y), "width": _num(w), "height": _num(h), "as": "geometry"},
+    )
+
+    if panels.is_disabled(port):
+        return
+    if panels.is_trunk(port):
+        _emit_port_overlay(root, node, idx, "trunk", x, y, w, 2.0, panels.TRUNK_COLOUR)
+    if panels.is_lag(port):
+        _emit_port_overlay(
+            root, node, idx, "lag", x, y + h, w, 2.0, panels.LAG_COLOUR
+        )
+    if not panels.is_trunk(port) and port.vlan is not None and port.vlan != 1:
+        _emit_port_overlay(
+            root,
+            node,
+            idx,
+            "vlan",
+            x,
+            y + h - 2.0,
+            w,
+            2.0,
+            panels.vlan_colour(port.vlan),
+        )
+
+
+def _emit_port_overlay(
+    root: ET.Element,
+    node: Node,
+    idx: int,
+    suffix: str,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    colour: str,
+) -> None:
+    cell = ET.SubElement(
+        root,
+        "mxCell",
+        {
+            "id": f"{node.id}:p{idx}:{suffix}",
+            "value": "",
+            "style": (
+                "rounded=0;html=1;absoluteArcSize=1;"
+                f"fillColor={colour};strokeColor={colour};strokeWidth=0;"
+            ),
+            "vertex": "1",
+            "parent": node.id,
+            "connectable": "0",
+        },
+    )
+    ET.SubElement(
+        cell,
+        "mxGeometry",
+        {
+            "x": _num(x),
+            "y": _num(y),
+            "width": _num(width),
+            "height": _num(height),
+            "as": "geometry",
+        },
     )
 
 
@@ -328,11 +402,22 @@ def _emit_edge(root: ET.Element, edge: Edge, graph: Graph) -> None:
     if not source or not target:
         return
     sx, sy, tx, ty = _anchors(source, target, edge)
+    lag = str(edge.meta.get("lag") or "")
+    blocked = bool(edge.meta.get("blocked"))
+    if blocked:
+        colour = panels.BLOCKED_COLOUR
+    elif lag:
+        colour = panels.LAG_COLOUR
+    else:
+        colour = _edge_colour(edge.kind)
+    extras = _edge_extras(edge.kind)
+    if blocked:
+        extras += "dashed=1;dashPattern=3 3;"
     style = (
         "edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;endArrow=none;endFill=0;"
-        "strokeWidth=2;fontSize=9;labelBackgroundColor=#ffffff;fontColor=#334155;"
-        f"strokeColor={_edge_colour(edge.kind)};"
-        f"{_edge_extras(edge.kind)}"
+        f"strokeWidth={4 if lag else 2};fontSize=9;labelBackgroundColor=#ffffff;fontColor=#334155;"
+        f"strokeColor={colour};"
+        f"{extras}"
         f"exitX={sx:.4f};exitY={sy:.4f};exitDx=0;exitDy=0;"
         f"entryX={tx:.4f};entryY={ty:.4f};entryDx=0;entryDy=0;"
     )
@@ -459,6 +544,41 @@ def _tooltip(node: Node) -> str:
         )
     if meta.get("tags"):
         bits.append("tags=" + ",".join(meta["tags"]))
+    ports = node.ports or []
+    if ports:
+        roles = panels.port_role_counts(ports)
+        role_bits = []
+        if roles["trunk"]:
+            role_bits.append(
+                f"{roles['trunk']} trunk port" + ("" if roles["trunk"] == 1 else "s")
+            )
+        if roles["lag"]:
+            role_bits.append(
+                f"{roles['lag']} LAG member" + ("" if roles["lag"] == 1 else "s")
+            )
+        if roles["blocked"]:
+            role_bits.append(f"{roles['blocked']} STP blocked")
+        if roles["disabled"]:
+            role_bits.append(f"{roles['disabled']} disabled")
+        if role_bits:
+            bits.append(" / ".join(role_bits))
+        if roles["vlans"]:
+            shown = ", ".join(str(vlan) for vlan in roles["vlans"][:8])
+            if len(roles["vlans"]) > 8:
+                shown += ", ..."
+            bits.append(f"VLANs {shown}")
+        trunk_idx = [str(port.idx) for port in ports if panels.is_trunk(port)]
+        if trunk_idx:
+            bits.append("trunk ports " + ",".join(trunk_idx))
+        lag_names = sorted({port.lag for port in ports if port.lag})
+        if lag_names:
+            bits.append("LAGs: " + ", ".join(lag_names))
+        profiles = sorted({port.profile for port in ports if port.profile})
+        if profiles:
+            shown_profiles = ", ".join(profiles[:6])
+            if len(profiles) > 6:
+                shown_profiles += ", ..."
+            bits.append("profiles " + shown_profiles)
     return f"{node.mac} · " + " · ".join(b for b in bits if b)
 
 

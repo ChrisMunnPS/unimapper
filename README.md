@@ -7,7 +7,7 @@ UniMapper pulls devices, uplinks, port tables, PoE state, LLDP neighbours and cl
 The app ships with a demo site, so it runs before you connect anything. It has a light/dark UI that follows the operating system until you choose a theme, then remembers your choice.
 
 ![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
-![version](https://img.shields.io/badge/version-0.8.0-16a34a)
+![version](https://img.shields.io/badge/version-0.9.0-16a34a)
 
 ## Quick start (demo)
 
@@ -103,9 +103,9 @@ UNIFI_API_KEY=...
 - **VLAN** — filters clients to a VLAN.
 - **Hide offline** — removes offline devices/clients.
 - **LLDP neighbours** — dashed unmanaged nodes for non-UniFi gear.
-- **Devices & ports** — untick a device to hide it and its downstream subtree. For a busy switch port (a VM host, for example), set its clients to **Show**, **Collapse** (one summary card with a client count) or **Hide**. This keeps a rack of LXC containers from dominating the canvas.
+- **Devices & ports** — untick a device to hide it and its downstream subtree. For a busy switch port (a VM host, for example), set its clients to **Show**, **Collapse** (one summary card with a client count) or **Hide**. This keeps a rack of LXC containers from dominating the canvas. The picker also labels trunk, LAG, STP-blocked and disabled ports so you can spot the busy or unexpected ones before filtering.
 - **Focus** — keeps the path from the gateway to a device/client plus everything below it. Great for tracing one run.
-- **Legend** — the diagram carries a theme-aware key for link media, wireless/LLDP dashes and switch port states. Turn it off when you want a bare drawing.
+- **Legend** — the diagram carries a theme-aware key for link media, wireless/LLDP dashes, switch port states and port roles (trunk, access VLAN, LAG, STP blocked, disabled). Turn it off when you want a bare drawing.
 - **Theme** — the sun/moon button switches light/dark; the first visit follows the OS preference and the choice is stored in `localStorage`.
 
 Buttons:
@@ -114,7 +114,7 @@ Buttons:
 - **Export PNG from draw.io** — asks the embedded editor to export `xmlpng`.
 - **Refresh inventory** — bypasses the snapshot cache.
 
-The sidebar also shows a live **Summary** of the current diagram: device and client counts, links, unmanaged neighbours, the device mix by family, wired/Wi-Fi split and how many clients are collapsed or hidden.
+The sidebar also shows a live **Summary** of the current diagram: device and client counts, links, unmanaged neighbours, the device mix by family, wired/Wi-Fi split, VLAN/trunk/LAG/STP/disabled port counts and how many clients are collapsed or hidden.
 
 With `DRAWIO_EMBED=false` (the code default) the page shows a server-rendered SVG preview instead of the editor. Turn the embed on only for a local draw.io container or a cloud editor you trust with the topology.
 
@@ -161,16 +161,17 @@ Saved versions keep the **edited draw.io XML** plus the filters and the topology
 
 **Print / PDF** uses your browser's print dialog with a dedicated cover page, print-specific chart sizing, repeating table headers and page-break rules. **Download HTML** produces a standalone, self-contained page, and **Download Markdown** gives you a diffable text version for tickets or wikis. All three routes require a signed-in session.
 
-Legacy controllers are asked for `wlanconf`, `firewallrule`, `firewallgroup`, `firewallzone`, `firewallpolicy` and `stat/health`; a firmware that does not expose one of them simply leaves that section empty. Health metrics come from `stat/device` (`system-stats`, `temperatures`, `total_max_power`, `total_used_power`, `upgradable` and `upgrade_to_firmware`) and are shown only when the model reports them. The integration API is best-effort here, so use `AUTH_MODE=local` for complete Wi-Fi, firewall and health detail.
+Legacy controllers are asked for `wlanconf`, `firewallrule`, `firewallgroup`, `firewallzone`, `firewallpolicy`, `stat/health` and `portconf`; a firmware that does not expose one of them simply leaves that section empty. Health metrics come from `stat/device` (`system-stats`, `temperatures`, `total_max_power`, `total_used_power`, `upgradable` and `upgrade_to_firmware`) and are shown only when the model reports them. The integration API is best-effort here, so use `AUTH_MODE=local` for complete Wi-Fi, firewall and health detail.
 
 ## What the diagram contains
 
 - Internet cloud → gateway(s), then switches/APs/PDUs/NVRs in uplink order.
 - **Port-accurate switch panels**: one tick per port, coloured green (up), amber (PoE), purple (SFP/fiber), grey (down). Edges anchor to the actual port position.
-- Uplink labels with port, speed and PoE; dashed blue for wireless mesh, dotted grey for LLDP.
+- **Switching detail on the ports**: trunks carry a blue cap, access ports show a VLAN colour band, LAG members carry a teal band, STP-blocked ports get a red outline and disabled ports are dashed/greyed. Uplink edges inside a LAG are thicker and teal; an STP-blocked uplink is dashed red.
+- Uplink labels with port, speed, PoE and LAG name; dashed blue for wireless mesh, dotted grey for LLDP.
 - Clients as small cards attached to their switch port or AP.
-- A theme-aware legend for link media, wireless/LLDP dashes and port states (optional).
-- Device tooltips with model, firmware, MAC, load, temperature, PoE draw, update state, tags and online state.
+- A theme-aware legend for link media, wireless/LLDP dashes, port states and port roles (optional).
+- Device tooltips with model, firmware, MAC, load, temperature, PoE draw, update state, tags, port-role counts and online state.
 
 All shapes are native draw.io primitives, so files stay editable. Device artwork is optional and embedded into the file as data URIs (see below), so an exported `.drawio` remains self-contained. Wide client/device branches wrap into rows (1800 px by default), so a 40-client site stays a readable block instead of an 8,000 px strip.
 

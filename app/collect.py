@@ -52,6 +52,147 @@ def as_optional_float(value: Any) -> Optional[float]:
         return None
 
 
+_STP_NAMES = {
+    "0": "disabled",
+    "1": "blocking",
+    "2": "listening",
+    "3": "learning",
+    "4": "forwarding",
+    "9": "unknown",
+}
+
+
+def _stp_state(value: Any) -> str:
+    text = str(value or "").strip().lower()
+    return _STP_NAMES.get(text, text)
+
+
+def _int_values(value: Any) -> list[int]:
+    """Parse VLAN/port lists that arrive as arrays, comma strings or scalars."""
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple, set)):
+        items: Iterable[Any] = value
+    else:
+        text = str(value).strip().strip("[]()")
+        items = re.split(r"[,\s]+", text)
+    out: list[int] = []
+    for item in items:
+        number = as_int(item, -1)
+        if 0 < number <= 4094 and number not in out:
+            out.append(number)
+    return out
+
+
+def _tagged_vlans(port: dict, net_by_id: dict[str, Network]) -> list[int]:
+    out: list[int] = []
+    for net_id in port.get("tagged_networkconf_ids") or []:
+        network = net_by_id.get(str(net_id))
+        if network and network.vlan is not None and network.vlan not in out:
+            out.append(network.vlan)
+    for vlan in _int_values(
+        port.get("tagged_vlans") or port.get("taggedVlans") or port.get("tagged_vlan")
+    ):
+        if vlan not in out:
+            out.append(vlan)
+    return sorted(out)
+
+
+def _port_disabled(port: dict) -> bool:
+    return (
+        as_bool(port.get("disabled"))
+        or port.get("enable") is False
+        or str(port.get("admin_state") or "").strip().lower() == "disabled"
+    )
+
+
+def _lag_members(raw: dict) -> dict[int, str]:
+    """Map port indexes to a LAG name using either shape UniFi exposes.
+
+    Controllers report aggregates as either a lead port with
+    `op_mode=aggregate` + `aggregate_members`, or as a `lags` list. Supporting
+    both keeps the diagram useful across Network versions.
+    """
+    out: dict[int, str] = {}
+    lags = raw.get("lags") or raw.get("lag_groups") or []
+    if isinstance(lags, dict):
+        lags = list(lags.values())
+    for index, lag in enumerate(lags or [], start=1):
+        if not isinstance(lag, dict):
+            continue
+        name = str(
+            lag.get("name") or lag.get("lag_name") or lag.get("id") or f"LAG-{index}"
+        )
+        members = (
+            lag.get("members")
+            or lag.get("ports")
+            or lag.get("port_idxs")
+            or lag.get("aggregate_members")
+            or []
+        )
+        for item in members:
+            idx = as_int(item.get("port_idx") if isinstance(item, dict) else item)
+            if idx:
+                out[idx] = name
+
+    interfaces = raw.get("port_table") or raw.get("interfaces") or raw.get("ports") or []
+    if isinstance(interfaces, dict):
+        interfaces = list(interfaces.values())
+    for port in interfaces or []:
+        if not isinstance(port, dict):
+            continue
+        lead = as_int(port.get("port_idx") or port.get("idx"))
+        if not lead:
+            continue
+        members = [lead] + _int_values(
+            port.get("aggregate_members") or port.get("aggregateMembers")
+        )
+        op_mode = str(port.get("op_mode") or port.get("opMode") or "").strip().lower()
+        if op_mode != "aggregate" and len(members) < 2:
+            continue
+        name = str(
+            port.get("lag_name")
+            or port.get("lag_id")
+            or port.get("lag")
+            or f"LAG-{lead}"
+        )
+        for idx in members:
+            out.setdefault(idx, name)
+    return out
+
+
+def _port_lag(port: dict, lag_members: dict[int, str]) -> str:
+    idx = as_int(port.get("port_idx") or port.get("idx"))
+    name = lag_members.get(idx, "")
+    if name:
+        return name
+    direct = port.get("lag_name") or port.get("lag_id") or port.get("lag")
+    if direct:
+        return str(direct)
+    aggregated = port.get("aggregated_by")
+    if isinstance(aggregated, (int, str)) and str(aggregated).strip() not in (
+        "",
+        "0",
+        "false",
+        "False",
+    ):
+        text = str(aggregated)
+        return f"LAG-{text}" if text.isdigit() else text
+    return ""
+
+
+def portconf_names_from_legacy(raw: Iterable[dict]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for item in raw or []:
+        if not isinstance(item, dict):
+            continue
+        profile_id = str(item.get("_id") or item.get("id") or "")
+        name = str(item.get("name") or item.get("description") or "").strip()
+        if profile_id and name:
+            out[profile_id] = name
+    return out
+
+
 def _device_temperature(raw: dict) -> Optional[float]:
     values: list[float] = []
     for item in raw.get("temperatures") or []:
@@ -493,10 +634,16 @@ def health_from_legacy(raw: Iterable[dict]) -> list[HealthItem]:
     return out
 
 
-def device_from_legacy(raw: dict, net_by_id: dict[str, Network]) -> Device:
+def device_from_legacy(
+    raw: dict,
+    net_by_id: dict[str, Network],
+    portconf_names: dict[str, str] | None = None,
+) -> Device:
     model = str(raw.get("model") or "")
     device_type = str(raw.get("type") or "")
     entry = catalog.lookup(model, device_type)
+    portconf_names = portconf_names or {}
+    lag_members = _lag_members(raw)
     ports: list[Port] = []
     for p in raw.get("port_table") or []:
         idx = as_int(p.get("port_idx"))
@@ -504,6 +651,7 @@ def device_from_legacy(raw: dict, net_by_id: dict[str, Network]) -> Device:
             continue
         net_id = str(p.get("native_networkconf_id") or "")
         network = net_by_id.get(net_id)
+        profile_id = str(p.get("portconf_id") or "")
         ports.append(
             Port(
                 idx=idx,
@@ -516,7 +664,13 @@ def device_from_legacy(raw: dict, net_by_id: dict[str, Network]) -> Device:
                 poe_mode=str(p.get("poe_mode") or ""),
                 network_id=net_id,
                 vlan=network.vlan if network else None,
-                portconf=str(p.get("portconf_id") or ""),
+                portconf=profile_id,
+                profile=portconf_names.get(profile_id)
+                or str(p.get("portconf_name") or p.get("profile") or ""),
+                tagged_vlans=_tagged_vlans(p, net_by_id),
+                disabled=_port_disabled(p),
+                stp_state=_stp_state(p.get("stp_state")),
+                lag=_port_lag(p, lag_members),
                 rx_errors=as_int(p.get("rx_errors")),
                 tx_errors=as_int(p.get("tx_errors")),
                 rx_dropped=as_int(p.get("rx_dropped")),
@@ -539,6 +693,7 @@ def device_from_legacy(raw: dict, net_by_id: dict[str, Network]) -> Device:
             speed=as_int(uplink_raw.get("speed")),
             media=str(uplink_raw.get("media") or ""),
             rssi=as_int(uplink_raw.get("rssi"), 0) or None,
+            lag=_port_lag(uplink_raw, lag_members),
         )
 
     lldp: list[LldpNeighbor] = []
@@ -642,6 +797,7 @@ def device_from_integration(raw: dict) -> Device:
     model = str(raw.get("model") or "")
     device_type = str(raw.get("type") or "")
     entry = catalog.lookup(model, device_type)
+    lag_members = _lag_members(raw)
     ports: list[Port] = []
     interfaces = raw.get("interfaces") or raw.get("portTable") or raw.get("ports") or []
     if isinstance(interfaces, dict):
@@ -662,6 +818,21 @@ def device_from_integration(raw: dict) -> Device:
                 poe=as_bool(item.get("poe")) or as_bool(item.get("poeEnabled")),
                 poe_power=as_float(item.get("poePower")),
                 vlan=as_int(item.get("vlan"), 0) or None,
+                portconf=str(item.get("portProfileId") or item.get("portconfId") or ""),
+                profile=str(
+                    item.get("portProfile")
+                    or item.get("portProfileName")
+                    or item.get("profile")
+                    or ""
+                ),
+                tagged_vlans=_int_values(
+                    item.get("taggedVlans")
+                    or item.get("tagged_vlans")
+                    or item.get("taggedVlan")
+                ),
+                disabled=as_bool(item.get("disabled")) or status == "DISABLED",
+                stp_state=_stp_state(item.get("stpState") or item.get("stp_state")),
+                lag=_port_lag(item, lag_members),
                 rx_errors=as_int(item.get("rxErrors") or item.get("rx_errors")),
                 tx_errors=as_int(item.get("txErrors") or item.get("tx_errors")),
                 rx_dropped=as_int(item.get("rxDropped") or item.get("rx_dropped")),
@@ -689,6 +860,7 @@ def device_from_integration(raw: dict) -> Device:
             or None,
             type="wireless" if str(uplink_raw.get("type") or "").lower() == "wireless" else "wired",
             speed=mbps(uplink_raw.get("speed")),
+            lag=_port_lag(uplink_raw, lag_members),
         )
 
     name = str(raw.get("name") or entry.get("name") or model or "UniFi device")

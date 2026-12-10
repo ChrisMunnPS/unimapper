@@ -87,21 +87,22 @@ def _legend_svg(palette: dict, x: float, y: float) -> str:
         f'fill="{palette["label"]}">Legend</text>',
     ]
     for index, (kind, label) in enumerate(legend.LINK_ITEMS):
-        item_x = x + 20 + index * 122
-        row_y = y + 44
+        item_x = x + 20 + index * 120
+        row_y = y + 42
         dash = legend.LINK_DASHES.get(kind)
         dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
+        colour = legend.LINK_COLOURS.get(kind, palette["edge"].get(kind, "#475569"))
         parts.append(
-            f'<line x1="{item_x:.1f}" y1="{row_y:.1f}" x2="{item_x + 26:.1f}" y2="{row_y:.1f}" '
-            f'stroke="{palette["edge"].get(kind, "#475569")}" stroke-width="2"{dash_attr}/>'
+            f'<line x1="{item_x:.1f}" y1="{row_y + 4:.1f}" x2="{item_x + 26:.1f}" y2="{row_y + 4:.1f}" '
+            f'stroke="{colour}" stroke-width="{legend.LINK_WIDTHS.get(kind, 2)}"{dash_attr}/>'
         )
         parts.append(
-            f'<text x="{item_x + 32:.1f}" y="{row_y + 4:.1f}" font-size="10" '
+            f'<text x="{item_x + 32:.1f}" y="{row_y + 8:.1f}" font-size="10" '
             f'fill="{palette["legend_text"]}">{html.escape(label)}</text>'
         )
     for index, (kind, label) in enumerate(legend.PORT_ITEMS):
-        item_x = x + 20 + index * 112
-        row_y = y + 78
+        item_x = x + 20 + index * 170
+        row_y = y + 74
         parts.append(
             f'<rect x="{item_x:.1f}" y="{row_y - 4:.1f}" width="12" height="8" rx="1" '
             f'fill="{legend.PORT_COLOURS[kind]}" stroke="#0f172a" stroke-width="0.5"/>'
@@ -110,14 +111,60 @@ def _legend_svg(palette: dict, x: float, y: float) -> str:
             f'<text x="{item_x + 18:.1f}" y="{row_y + 4:.1f}" font-size="10" '
             f'fill="{palette["legend_text"]}">{html.escape(label)}</text>'
         )
+    for index, (kind, label) in enumerate(legend.ROLE_ITEMS):
+        item_x = x + 20 + index * 140
+        row_y = y + 106
+        parts.append(_legend_role(kind, item_x, row_y - 4))
+        parts.append(
+            f'<text x="{item_x + 22:.1f}" y="{row_y + 4:.1f}" font-size="10" '
+            f'fill="{palette["legend_text"]}">{html.escape(label)}</text>'
+        )
+    return "".join(parts)
+
+
+def _legend_role(kind: str, x: float, y: float) -> str:
+    disabled = kind == "disabled"
+    blocked = kind == "blocked"
+    fill = panels.DISABLED_FILL if disabled else "#22c55e"
+    stroke = panels.DISABLED_COLOUR if disabled else (
+        panels.BLOCKED_COLOUR if blocked else "#0f172a"
+    )
+    width = 0.8 if disabled else (1.5 if blocked else 0.5)
+    dash = ' stroke-dasharray="2 2"' if disabled else ""
+    parts = [
+        f'<rect x="{x:.1f}" y="{y:.1f}" width="14" height="9" fill="{fill}" '
+        f'stroke="{stroke}" stroke-width="{width}"{dash}/>'
+    ]
+    if kind == "trunk":
+        parts.append(
+            f'<rect x="{x:.1f}" y="{y:.1f}" width="14" height="2" fill="{panels.TRUNK_COLOUR}"/>'
+        )
+    elif kind == "vlan":
+        parts.append(
+            f'<rect x="{x:.1f}" y="{y + 6:.1f}" width="14" height="3" fill="{panels.vlan_colour(20)}"/>'
+        )
+    elif kind == "lag":
+        parts.append(
+            f'<rect x="{x:.1f}" y="{y + 11:.1f}" width="14" height="2" fill="{panels.LAG_COLOUR}"/>'
+        )
     return "".join(parts)
 
 
 def _edge_svg(source: Node, target: Node, edge: Edge, palette: dict) -> str:
-    colour = palette["edge"].get(edge.kind, palette["edge"]["copper"])
+    lag = str(edge.meta.get("lag") or "")
+    blocked = bool(edge.meta.get("blocked"))
+    if blocked:
+        colour = panels.BLOCKED_COLOUR
+    elif lag:
+        colour = panels.LAG_COLOUR
+    else:
+        colour = palette["edge"].get(edge.kind, palette["edge"]["copper"])
     dash = ' stroke-dasharray="6 5"' if edge.kind in ("wireless", "lldp") else ""
     if edge.kind == "lldp":
         dash = ' stroke-dasharray="2 4"'
+    if blocked:
+        dash += ' stroke-dasharray="3 3"'
+    stroke_width = 4 if lag else 2
 
     if abs(target.y - source.y) < 24 and abs(target.x - source.x) > 24:
         if target.x >= source.x:
@@ -151,7 +198,7 @@ def _edge_svg(source: Node, target: Node, edge: Edge, palette: dict) -> str:
             f'<text x="{mx:.1f}" y="{my:.1f}" font-size="9" fill="{palette['edge_label']}" text-anchor="middle" '
             f'paint-order="stroke" stroke="{palette['edge_halo']}" stroke-width="3">{html.escape(edge.label)}</text>'
         )
-    return f'<path d="{path}" fill="none" stroke="{colour}" stroke-width="2"{dash}/>{label}'
+    return f'<path d="{path}" fill="none" stroke="{colour}" stroke-width="{stroke_width}"{dash}/>{label}'
 
 
 def _fraction(node: Node, idx: int | None) -> float:
@@ -200,10 +247,10 @@ def _node_svg(node: Node, palette: dict) -> str:
             f'fill="#38bdf8" stroke="{palette['wan_stroke']}"/>'
         )
         for idx, port in enumerate(node.ports[: panels.GATEWAY_LAN_PORTS], start=1):
-            parts.append(_port_rect(node, idx, port.up, port.media, port.poe))
+            parts.append(_port_rect(node, port))
     elif node.kind == "switch":
         for idx, port in enumerate(node.ports, start=1):
-            parts.append(_port_rect(node, idx, port.up, port.media, port.poe))
+            parts.append(_port_rect(node, port))
     elif node.kind == "nvr" and icon is None:
         for i in range(4):
             parts.append(
@@ -244,15 +291,45 @@ def _node_svg(node: Node, palette: dict) -> str:
     return "".join(parts)
 
 
-def _port_rect(node: Node, idx: int, up: bool, media: str, poe: bool) -> str:
+def _port_rect(node: Node, port) -> str:
     if node.kind == "switch":
         m = panels.switch_metrics(len(node.ports))
-        px = node.x + panels.switch_port_x(idx, int(m["ports"]))
+        px = node.x + panels.switch_port_x(port.idx, int(m["ports"]))
         pw = max(4.0, m["pitch"] - 3.0)
     else:
-        px = node.x + panels.gateway_port_x(idx)
+        px = node.x + panels.gateway_port_x(port.idx)
         pw = min(12.0, panels.gateway_metrics()["pitch"] - 4.0)
-    return (
-        f'<rect x="{px:.1f}" y="{node.y + node.height - 12:.1f}" width="{pw:.1f}" height="7" '
-        f'fill="{panels.port_fill(up, media, poe)}" stroke="#0f172a" stroke-width="0.5"/>'
-    )
+    py = node.y + node.height - 12
+    fill = panels.port_fill(port.up, port.media, port.poe)
+    stroke = "#0f172a"
+    stroke_width = 0.5
+    dash = ""
+    if panels.is_disabled(port):
+        fill = panels.DISABLED_FILL
+        stroke = panels.DISABLED_COLOUR
+        dash = ' stroke-dasharray="2 2"'
+    elif panels.is_blocked(port):
+        stroke = panels.BLOCKED_COLOUR
+        stroke_width = 1.5
+    parts = [
+        f'<rect x="{px:.1f}" y="{py:.1f}" width="{pw:.1f}" height="7" '
+        f'fill="{fill}" stroke="{stroke}" stroke-width="{stroke_width}"{dash}/>'
+    ]
+    if panels.is_disabled(port):
+        return "".join(parts)
+    if panels.is_trunk(port):
+        parts.append(
+            f'<rect x="{px:.1f}" y="{py:.1f}" width="{pw:.1f}" height="2" '
+            f'fill="{panels.TRUNK_COLOUR}"/>'
+        )
+    if panels.is_lag(port):
+        parts.append(
+            f'<rect x="{px:.1f}" y="{py + 7:.1f}" width="{pw:.1f}" height="2" '
+            f'fill="{panels.LAG_COLOUR}"/>'
+        )
+    if not panels.is_trunk(port) and port.vlan is not None and port.vlan != 1:
+        parts.append(
+            f'<rect x="{px:.1f}" y="{py + 5:.1f}" width="{pw:.1f}" height="2" '
+            f'fill="{panels.vlan_colour(port.vlan)}"/>'
+        )
+    return "".join(parts)

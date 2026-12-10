@@ -7,7 +7,7 @@ UniMapper pulls devices, uplinks, port tables, PoE state, LLDP neighbours and cl
 The app ships with a demo site, so it runs before you connect anything. It has a light/dark UI that follows the operating system until you choose a theme, then remembers your choice.
 
 ![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
-![version](https://img.shields.io/badge/version-0.6.0-16a34a)
+![version](https://img.shields.io/badge/version-0.7.0-16a34a)
 
 ## Quick start (demo)
 
@@ -90,6 +90,8 @@ UNIFI_API_KEY=...
 | `DRAWIO_URL` | `http://localhost:8080` | must be reachable **from the browser** |
 | `DRAWIO_EMBED` | `false` | opt in to the editor; Docker Compose enables the local container |
 | `DATA_DIR` | `./data` | SQLite session store and generated key |
+| `ICONS_DIR` | `DATA_DIR/icons` | optional folder of device artwork (see below) |
+| `ICON_MAX_KB` | `2048` | largest icon file that will be embedded |
 | `SNAPSHOT_TTL` | `45` | seconds to cache controller inventory |
 | `SECRET_KEY` | — | optional high-entropy secret for the session store |
 
@@ -165,7 +167,31 @@ Legacy controllers are asked for `wlanconf`, `firewallrule`, `firewallgroup`, `f
 - Clients as small cards attached to their switch port or AP.
 - Device tooltips with model, firmware, MAC, load, temperature, PoE draw, update state, tags and online state.
 
-All shapes are native draw.io primitives (no external images or stencil libraries), so files are self-contained and editable. Wide client/device branches wrap into rows (1800 px by default), so a 40-client site stays a readable block instead of an 8,000 px strip.
+All shapes are native draw.io primitives, so files stay editable. Device artwork is optional and embedded into the file as data URIs (see below), so an exported `.drawio` remains self-contained. Wide client/device branches wrap into rows (1800 px by default), so a 40-client site stays a readable block instead of an 8,000 px strip.
+
+## Device artwork (icon pack)
+
+UniMapper does not bundle vendor logos or product renders. If you have artwork you are licensed to use, drop it into `ICONS_DIR` and UniMapper embeds it into both the `.drawio` export and the SVG preview. Nothing is uploaded; files are read from disk and encoded locally.
+
+Supported formats are **SVG, PNG, WebP, JPG and JPEG** up to `ICON_MAX_KB` (2 MB by default). When several files share a name, SVG wins over PNG, then WebP, then JPEG. Match names are case-insensitive and ignore punctuation and spaces, so `U6-LR.svg`, `u6lr.png` and `U6 LR.svg` all resolve to the same model.
+
+For each device UniMapper tries, in order:
+
+1. the **model code** (`U6LR`, `USW24POE`, `UDMPRO`),
+2. the **model name** (`UniFi6LongRange`, `UniFiSwitch24PoE`),
+3. the device **kind** (`gateway`, `switch`, `ap`, `pdu`, `nvr`, `other`),
+4. an explicit **family** label when the controller provides one.
+
+So `switch.svg` acts as a fallback for every switch, while `USW24POE.svg` overrides it for that model. Clients are always drawn as compact cards and ignore artwork.
+
+```env
+ICONS_DIR=C:\UniMapper\icons
+ICON_MAX_KB=2048
+```
+
+Files that are too large or unreadable are skipped with a warning in the log; the card falls back to the drawn panel. Icons appear in a band between the device label and the port strip, so cards grow only when artwork is present; AP artwork replaces the status LED, and NVR artwork replaces the decorative drive bays.
+
+**Licensing:** the icon pack is entirely operator-supplied. UniMapper ships no Ubiquiti artwork and does not download any. Vendor product images are generally trademarks; make sure your pack comes from a source that permits your use (your own photography, an official partner/media kit, or artwork you created). The `ICONS_DIR` folder is mounted at `/data/icons` in Docker Compose and is never committed to git.
 
 ## Security
 
@@ -211,6 +237,7 @@ app/
   layout.py          deterministic layered tree layout
   drawio.py          .drawio XML emitter (port panels, anchors, styles)
   preview.py         server-rendered SVG preview
+  icons.py           optional operator icon pack (model/family matching, data URIs)
   panels.py          shared panel geometry
   templates/         UI shell
   static/            CSS, theme bootstrap, embed handshake JS
@@ -263,7 +290,7 @@ The core pipeline (normalisation, graph/filters/focus, layout, XML and SVG) is d
 - One physical page per diagram. VLAN/WLAN/client pages and building groups are next.
 - Layout is a tidy tree; redundant links are drawn but do not influence ranking. ELK is a drop-in upgrade behind `layout.py`.
 - Diagram edits are saved as **versions** in SQLite when you use **Save current diagram** or **Upload edited .drawio**. Edits that are only in the browser are still lost when the tab closes, so save before you leave.
-- Icons are generic primitives, not Ubiquiti trademarks. A custom stencil pack can be added later.
+- Icons are generic primitives unless you supply an operator icon pack. UniMapper bundles no Ubiquiti trademarks; without `ICONS_DIR` the diagram uses the drawn panels.
 - Client limits keep large sites readable; aggregation nodes are planned.
 - Report completeness depends on firmware: Wi-Fi, firewall and health sections are empty when the controller does not expose those endpoints.
 - CPU, memory, temperature, PoE budget and update state are model-dependent; a device that does not report a value shows `—` rather than an estimate. Firmware update availability is only shown when the controller exposes upgrade metadata for that device.

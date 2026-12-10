@@ -14,6 +14,9 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-auto}
       VERSION_RETENTION: ${VERSION_RETENTION:-50}
       MAX_VERSION_MB: ${MAX_VERSION_MB:-8}
+      # Device artwork defaults to /data/icons (inside the mounted volume).
+      ICONS_DIR: ${ICONS_DIR:-/data/icons}
+      ICON_MAX_KB: ${ICON_MAX_KB:-2048}
       CONTROLLER_URL: ${CONTROLLER_URL:-}
       UNIFI_SITE: ${UNIFI_SITE:-default}
       ALLOW_INSECURE_TLS: ${ALLOW_INSECURE_TLS:-false}

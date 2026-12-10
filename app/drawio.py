@@ -11,7 +11,7 @@ import html
 import xml.etree.ElementTree as ET
 from typing import Iterable
 
-from app import __version__, panels
+from app import __version__, icons, panels
 from app.graph import INTERNET_ID
 from app.models import Edge, Graph, Node
 
@@ -106,6 +106,8 @@ def _emit_node(root: ET.Element, node: Node) -> None:
         },
     )
 
+    if icons.has_icon(node):
+        _emit_icon(root, node)
     for idx, port in enumerate(node.ports, start=1):
         _emit_port(root, node, port.idx or idx, port.up, port.media, port.poe)
     if node.kind == "gateway":
@@ -114,9 +116,9 @@ def _emit_node(root: ET.Element, node: Node) -> None:
         if not node.ports:
             for idx in range(1, panels.GATEWAY_LAN_PORTS + 1):
                 _emit_port(root, node, idx, False, "GE", False)
-    if node.kind == "ap":
+    if node.kind == "ap" and not icons.has_icon(node):
         _emit_ap_led(root, node)
-    if node.kind == "nvr":
+    if node.kind == "nvr" and not icons.has_icon(node):
         _emit_nvr_slots(root, node)
     if node.kind == "pdu":
         if node.ports:
@@ -125,6 +127,39 @@ def _emit_node(root: ET.Element, node: Node) -> None:
         else:
             for idx in range(1, panels.PDU_OUTLETS + 1):
                 _emit_pdu_outlet(root, node, idx, False)
+
+
+def _emit_icon(root: ET.Element, node: Node) -> None:
+    icon = node.meta.get("icon")
+    if icon is None:
+        return
+    x, y, width, height = icons.art_box(node)
+    cell = ET.SubElement(
+        root,
+        "mxCell",
+        {
+            "id": f"{node.id}:icon",
+            "value": "",
+            "style": (
+                "shape=image;html=1;imageAspect=1;"
+                f"image={icon.drawio_uri};"
+            ),
+            "vertex": "1",
+            "parent": node.id,
+            "connectable": "0",
+        },
+    )
+    ET.SubElement(
+        cell,
+        "mxGeometry",
+        {
+            "x": _num(x),
+            "y": _num(y),
+            "width": _num(width),
+            "height": _num(height),
+            "as": "geometry",
+        },
+    )
 
 
 def _emit_port(root: ET.Element, node: Node, idx: int, up: bool, media: str, poe: bool) -> None:
@@ -422,7 +457,8 @@ def _node_style(node: Node) -> str:
     if node.kind == "gateway":
         return faceplate.replace("#e5e7eb", "#ffffff").replace("spacingTop=2", "spacingTop=4") + "rounded=1;fillColor=#0b5fff;strokeColor=#0842b8;"
     if node.kind == "ap":
-        return base + "ellipse;fillColor=#e2e8f0;strokeColor=#475569;"
+        fill = "#ffffff" if icons.has_icon(node) else "#e2e8f0"
+        return base + f"ellipse;fillColor={fill};strokeColor=#475569;"
     if node.kind == "pdu":
         return faceplate.replace("fontSize=12", "fontSize=11") + "rounded=1;fillColor=#111827;strokeColor=#0f172a;"
     if node.kind == "nvr":

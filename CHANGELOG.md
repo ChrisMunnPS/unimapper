@@ -6,6 +6,24 @@ All notable changes to UniMapper are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-10
+
+### Added
+
+- **Operator icon pack**: point `ICONS_DIR` at a folder of SVG, PNG, WebP or
+  JPEG artwork and UniMapper embeds it into the `.drawio` export and the SVG
+  preview as data URIs. Matching uses the model code, then model name, then
+  device kind/family, so a single `switch.svg` can stand in for a whole class
+  while `USW24POE.svg` overrides it for one model.
+- `ICON_MAX_KB` (default 2048) caps the size of embedded files; oversized or
+  unreadable icons are skipped with a log warning and the drawn panel remains.
+- Device cards grow only when artwork is present. AP artwork replaces the status
+  LED and NVR artwork replaces the decorative drive bays, keeping the port strip
+  and labels intact.
+- `/api/status` reports how many icons are loaded.
+- Docker Compose mounts `/data/icons` and documents both icon variables; no
+  vendor artwork is bundled, so operators must supply their own licensed pack.
+
 ## [0.6.0] - 2026-12-09
 
 ### Added

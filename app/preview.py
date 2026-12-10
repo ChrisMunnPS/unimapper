@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import html
 
-from app import panels
+from app import icons, panels
 from app.models import Edge, Graph, Node
 
 
@@ -52,7 +52,8 @@ def emit_svg(graph: Graph, padding: float = 24, theme: str = "light") -> str:
     width = max(480, (graph.width or 480) + padding)
     height = max(320, (graph.height or 320) + padding)
     out: list[str] = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width:.0f}" height="{height:.0f}" '
+        f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
+        f'width="{width:.0f}" height="{height:.0f}" '
         f'viewBox="0 0 {width:.0f} {height:.0f}" font-family="system-ui,Segoe UI,Roboto,sans-serif">',
         f'<rect width="100%" height="100%" fill="{palette['bg']}"/>',
         "<defs><marker id=\"arrow\" markerWidth=\"8\" markerHeight=\"8\" refX=\"6\" refY=\"4\" orient=\"auto\">"
@@ -117,14 +118,19 @@ def _fraction(node: Node, idx: int | None) -> float:
 def _node_svg(node: Node, palette: dict) -> str:
     x, y, w, h = node.x, node.y, node.width, node.height
     fill, stroke, dash = palette["nodes"].get(node.kind, palette["nodes"]["other"])
+    icon = node.meta.get("icon")
 
     parts: list[str] = []
     if node.kind == "ap":
+        fill = "#ffffff" if icon is not None else fill
         parts.append(
             f'<circle cx="{x + w / 2:.1f}" cy="{y + h / 2:.1f}" r="{w / 2:.1f}" '
             f'fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>'
-            f'<circle cx="{x + w / 2:.1f}" cy="{y + h / 2:.1f}" r="8" fill="{palette['accent']}"/>'
         )
+        if icon is None:
+            parts.append(
+                f'<circle cx="{x + w / 2:.1f}" cy="{y + h / 2:.1f}" r="8" fill="{palette['accent']}"/>'
+            )
     elif node.kind == "internet":
         parts.append(
             f'<ellipse cx="{x + w / 2:.1f}" cy="{y + h / 2:.1f}" rx="{w / 2:.1f}" ry="{h / 2:.1f}" '
@@ -135,6 +141,13 @@ def _node_svg(node: Node, palette: dict) -> str:
         parts.append(
             f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{h:.1f}" rx="{radius}" '
             f'fill="{fill}" stroke="{stroke}" stroke-width="1.5"{dash}/>'
+        )
+
+    if icon is not None:
+        box_x, box_y, box_w, box_h = icons.art_box(node)
+        parts.append(
+            f'<image x="{x + box_x:.1f}" y="{y + box_y:.1f}" width="{box_w:.1f}" height="{box_h:.1f}" '
+            f'preserveAspectRatio="xMidYMid meet" href="{icon.href}" xlink:href="{icon.href}"/>'
         )
 
     if node.kind == "gateway":
@@ -148,7 +161,7 @@ def _node_svg(node: Node, palette: dict) -> str:
     elif node.kind == "switch":
         for idx, port in enumerate(node.ports, start=1):
             parts.append(_port_rect(node, idx, port.up, port.media, port.poe))
-    elif node.kind == "nvr":
+    elif node.kind == "nvr" and icon is None:
         for i in range(4):
             parts.append(
                 f'<rect x="{x + w / 2 - 34 + i * 18:.1f}" y="{y + h / 2 - 5:.1f}" width="13" height="10" fill="#334155"/>'

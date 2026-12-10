@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from app import __version__, auth, drawio, layout, preview, report, versions
+from app import __version__, auth, drawio, icons, layout, preview, report, versions
 from app import graph as graph_mod
 from app.config import Settings, get_settings
 from app.controllers.base import AuthRequired, ControllerError, ControllerStatus
@@ -212,6 +212,22 @@ async def lifespan(app: FastAPI):
     app.state.cache = SnapshotCache(settings.snapshot_ttl)
     app.state.auth_throttle = AuthThrottle()
     app.state.app_login_throttle = AuthThrottle()
+    app.state.icon_pack = icons.IconPack(
+        settings.resolved_icons_dir(),
+        max_bytes=settings.icon_max_kb * 1024,
+    )
+    icon_count = app.state.icon_pack.count()
+    if icon_count:
+        logger.info(
+            "Loaded %d device icon(s) from %s",
+            icon_count,
+            settings.resolved_icons_dir(),
+        )
+    else:
+        logger.info(
+            "No device icons in %s; using native shapes",
+            settings.resolved_icons_dir(),
+        )
     if not _app_auth_on(settings) and settings.host not in ("127.0.0.1", "localhost", "::1"):
         logger.warning(
             "APP_AUTH=off while HOST=%s: anyone who can reach this port can read "
@@ -365,6 +381,7 @@ async def _get_snapshot(request: Request, force: bool = False) -> Snapshot:
 
 def _render(request: Request, snapshot: Snapshot, params: DiagramParams):
     graph = graph_mod.build_graph(snapshot, params.filters)
+    icons.decorate(graph, getattr(request.app.state, "icon_pack", None))
     layout.layout_graph(graph)
     xml = drawio.emit_drawio(graph)
     return graph, xml
@@ -517,6 +534,11 @@ async def status(request: Request, user: auth.User = Depends(require_user)):
         "detail": state.detail,
         "drawio_url": settings.drawio_url,
         "embed": settings.drawio_embed,
+        "icons": (
+            request.app.state.icon_pack.count()
+            if getattr(request.app.state, "icon_pack", None)
+            else 0
+        ),
         "app_auth": settings.app_auth,
         "user": _user_json(user),
         "can_manage_users": user.is_admin,

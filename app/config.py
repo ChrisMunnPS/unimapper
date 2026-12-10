@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8000
     data_dir: Path = Path("./data")
+    # Optional operator-supplied device artwork. Empty means DATA_DIR/icons.
+    # Files are embedded into .drawio exports and the SVG preview; nothing is
+    # uploaded. UniMapper ships no vendor trademarks.
+    icons_dir: Path | None = None
+    icon_max_kb: int = 2048
 
     # Application login and saved versions. `local` uses the accounts in the
     # SQLite store; `off` disables app login (only safe on loopback).
@@ -55,6 +60,9 @@ class Settings(BaseSettings):
         if url and "://" not in url:
             url = "https://" + url
         return url
+
+    def resolved_icons_dir(self) -> Path:
+        return Path(self.icons_dir) if self.icons_dir else Path(self.data_dir) / "icons"
 
 
 @lru_cache(maxsize=1)

@@ -146,7 +146,7 @@ class DrawioTests(unittest.TestCase):
         ids = [cell.get("id") for cell in cells if cell.get("id")]
         self.assertEqual(len(ids), len(set(ids)))
         all_ids = set(ids) | {obj.get("id") for obj in model.iter("UserObject") if obj.get("id")}
-        edges = [cell for cell in cells if cell.get("edge") == "1"]
+        edges = [cell for cell in cells if cell.get("edge") == "1" and cell.get("source")]
         self.assertTrue(edges)
         for edge in edges:
             self.assertIn(edge.get("source"), all_ids)

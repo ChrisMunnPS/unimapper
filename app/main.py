@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from app import __version__, auth, drawio, icons, layout, preview, report, versions
+from app import __version__, auth, drawio, icons, layout, preview, report, topology, versions
 from app import graph as graph_mod
 from app.config import Settings, get_settings
 from app.controllers.base import AuthRequired, ControllerError, ControllerStatus
@@ -333,6 +333,9 @@ class VersionBody(BaseModel):
     labels: Literal["ports", "speeds", "none"] = "ports"
     focus: str = Field("", max_length=256)
     ports_on_devices: bool = True
+    exclude_devices: list[str] = Field(default_factory=list)
+    hide_ports: list[str] = Field(default_factory=list)
+    collapse_ports: list[str] = Field(default_factory=list)
 
 
 class DiagramParams:
@@ -346,6 +349,10 @@ class DiagramParams:
         labels: str = Query("ports", pattern="^(ports|speeds|none)$"),
         focus: str = Query("", max_length=256),
         ports_on_devices: bool = Query(True),
+        exclude_devices: str = Query("", max_length=4000),
+        hide_ports: str = Query("", max_length=4000),
+        collapse_ports: str = Query("", max_length=4000),
+        legend: bool = Query(True),
         theme: str = Query("light", pattern="^(light|dark)$"),
     ) -> None:
         self.filters = graph_mod.Filters(
@@ -357,6 +364,10 @@ class DiagramParams:
             labels=labels,
             focus=focus,
             ports_on_devices=ports_on_devices,
+            exclude_devices=exclude_devices.split(",") if exclude_devices else [],
+            hide_ports=hide_ports.split(",") if hide_ports else [],
+            collapse_ports=collapse_ports.split(",") if collapse_ports else [],
+            legend=legend,
         )
         self.theme = theme
         self.force = False
@@ -543,6 +554,18 @@ async def status(request: Request, user: auth.User = Depends(require_user)):
         "user": _user_json(user),
         "can_manage_users": user.is_admin,
     }
+
+
+@app.get("/api/topology")
+async def filter_topology(
+    request: Request,
+    vlan: Optional[int] = Query(None, ge=1, le=4094),
+    hide_offline: bool = Query(True),
+    _user: auth.User = Depends(require_user),
+):
+    """Device/port inventory for the interactive filter picker."""
+    snapshot = await _get_snapshot(request)
+    return topology.filter_options(snapshot, vlan=vlan, hide_offline=hide_offline)
 
 
 def _auth_throttle(request: Request) -> tuple[AuthThrottle, str]:
@@ -808,6 +831,9 @@ def _filters_from_version(body: VersionBody) -> graph_mod.Filters:
         labels=body.labels,
         focus=body.focus,
         ports_on_devices=body.ports_on_devices,
+        exclude_devices=body.exclude_devices,
+        hide_ports=body.hide_ports,
+        collapse_ports=body.collapse_ports,
     )
 
 

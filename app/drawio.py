@@ -11,7 +11,7 @@ import html
 import xml.etree.ElementTree as ET
 from typing import Iterable
 
-from app import __version__, icons, panels
+from app import __version__, icons, legend, panels
 from app.graph import INTERNET_ID
 from app.models import Edge, Graph, Node
 
@@ -20,7 +20,8 @@ DRAWIO_VERSION = "32.8.0"
 
 def emit_drawio(graph: Graph, diagram_name: str | None = None) -> str:
     width = max(850, int(round(graph.width or 850)))
-    height = max(600, int(round(graph.height or 600)))
+    content_height = max(600, int(round(graph.height or 600)))
+    height = content_height + (16 + int(legend.HEIGHT) if graph.legend else 0)
 
     mxfile = ET.Element(
         "mxfile",
@@ -66,6 +67,9 @@ def emit_drawio(graph: Graph, diagram_name: str | None = None) -> str:
         _emit_node(root, node)
     for edge in graph.edges:
         _emit_edge(root, edge, graph)
+    if graph.legend:
+        legend_x = max(24.0, (width - legend.WIDTH) / 2)
+        legend.emit_drawio(root, legend_x, content_height + 8)
 
     ET.indent(mxfile, space="  ")
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(mxfile, encoding="unicode")
@@ -413,6 +417,15 @@ def _tooltip(node: Node) -> str:
     if node.kind == "internet":
         return "WAN edge"
     if node.kind == "client":
+        if meta.get("aggregate"):
+            names = ", ".join(meta.get("names") or [])
+            vlans = ", ".join(str(v) for v in meta.get("vlans") or [])
+            bits = [
+                f"{meta.get('count', 0)} clients on port {meta.get('port')}",
+                f"VLANs {vlans}" if vlans else "",
+                f"e.g. {names}" if names else "",
+            ]
+            return "Collapsed clients - " + " - ".join(bit for bit in bits if bit)
         bits = [f"vlan={meta.get('vlan')}" if meta.get("vlan") is not None else ""]
         if meta.get("essid"):
             bits.append(f"ssid={meta['essid']}")

@@ -316,6 +316,38 @@ select option { background: var(--panel); color: var(--ink); }
   font-weight: 600;
   cursor: pointer;
 }
+.summary-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.summary-tiles > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--pill);
+}
+.summary-tiles strong { font-size: 18px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.summary-tiles span { color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; }
+.device-filters { max-height: 330px; overflow: auto; margin: 0 -4px; padding: 0 4px; }
+.device-list { display: flex; flex-direction: column; gap: 10px; }
+.device-filter { border-top: 1px solid var(--line); padding-top: 9px; }
+.device-filter:first-child { border-top: 0; padding-top: 0; }
+.device-filter.off { opacity: .55; }
+.device-toggle { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.device-toggle input { flex: none; margin-top: 3px; accent-color: var(--accent); }
+.device-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.device-name { font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; }
+.device-sub { color: var(--muted); font-size: 10.5px; overflow-wrap: anywhere; }
+.port-filters { display: flex; flex-direction: column; gap: 5px; margin: 7px 0 0 22px; }
+.port-filter { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.port-label { color: var(--muted); font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.port-mode { width: auto; padding: 3px 6px; border-radius: 7px; font-size: 10.5px; }
+.port-summary { color: var(--muted); font-size: 10.5px; }
+.device-filter.off .port-filters { display: none; }
 .hint { color: var(--muted); font-size: 11.5px; line-height: 1.45; margin: 8px 0 12px; }
 .error { color: var(--danger); font-size: 12px; min-height: 16px; margin: 6px 0; }
 

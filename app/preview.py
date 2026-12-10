@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import html
 
-from app import icons, panels
+from app import icons, legend, panels
 from app.models import Edge, Graph, Node
 
 
@@ -44,13 +44,20 @@ def _palette(theme: str) -> dict:
         "gateway_sub": "#dbeafe",
         "accent": "#60a5fa" if dark else "#0b5fff",
         "wan_stroke": "#7dd3fc" if dark else "#075985",
+        "legend_bg": "#111c2e" if dark else "#f8fafc",
+        "legend_line": "#334155" if dark else "#cbd5e1",
+        "legend_text": "#e2e8f0" if dark else "#334155",
     }
 
 
 def emit_svg(graph: Graph, padding: float = 24, theme: str = "light") -> str:
     palette = _palette(theme)
     width = max(480, (graph.width or 480) + padding)
+    if graph.legend:
+        width = max(width, legend.WIDTH + 2 * padding)
     height = max(320, (graph.height or 320) + padding)
+    if graph.legend:
+        height += legend.HEIGHT + 16
     out: list[str] = [
         f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '
         f'width="{width:.0f}" height="{height:.0f}" '
@@ -66,8 +73,44 @@ def emit_svg(graph: Graph, padding: float = 24, theme: str = "light") -> str:
             out.append(_edge_svg(source, target, edge, palette))
     for node in graph.nodes:
         out.append(_node_svg(node, palette))
+    if graph.legend:
+        out.append(_legend_svg(palette, padding, (graph.height or 320) + 8))
     out.append("</svg>")
     return "".join(out)
+
+
+def _legend_svg(palette: dict, x: float, y: float) -> str:
+    parts = [
+        f'<rect x="{x:.1f}" y="{y:.1f}" width="{legend.WIDTH:.1f}" height="{legend.HEIGHT:.1f}" '
+        f'rx="10" fill="{palette["legend_bg"]}" stroke="{palette["legend_line"]}"/>',
+        f'<text x="{x + 18:.1f}" y="{y + 19:.1f}" font-size="11" font-weight="700" '
+        f'fill="{palette["label"]}">Legend</text>',
+    ]
+    for index, (kind, label) in enumerate(legend.LINK_ITEMS):
+        item_x = x + 20 + index * 122
+        row_y = y + 44
+        dash = legend.LINK_DASHES.get(kind)
+        dash_attr = f' stroke-dasharray="{dash}"' if dash else ""
+        parts.append(
+            f'<line x1="{item_x:.1f}" y1="{row_y:.1f}" x2="{item_x + 26:.1f}" y2="{row_y:.1f}" '
+            f'stroke="{palette["edge"].get(kind, "#475569")}" stroke-width="2"{dash_attr}/>'
+        )
+        parts.append(
+            f'<text x="{item_x + 32:.1f}" y="{row_y + 4:.1f}" font-size="10" '
+            f'fill="{palette["legend_text"]}">{html.escape(label)}</text>'
+        )
+    for index, (kind, label) in enumerate(legend.PORT_ITEMS):
+        item_x = x + 20 + index * 112
+        row_y = y + 78
+        parts.append(
+            f'<rect x="{item_x:.1f}" y="{row_y - 4:.1f}" width="12" height="8" rx="1" '
+            f'fill="{legend.PORT_COLOURS[kind]}" stroke="#0f172a" stroke-width="0.5"/>'
+        )
+        parts.append(
+            f'<text x="{item_x + 18:.1f}" y="{row_y + 4:.1f}" font-size="10" '
+            f'fill="{palette["legend_text"]}">{html.escape(label)}</text>'
+        )
+    return "".join(parts)
 
 
 def _edge_svg(source: Node, target: Node, edge: Edge, palette: dict) -> str:

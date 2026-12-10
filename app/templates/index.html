@@ -49,13 +49,24 @@
       <section class="panel">
         <h2>Source</h2>
         <dl class="meta">
-          <dt>Mode</dt><dd id="modeValue">—</dd>
-          <dt>Site</dt><dd id="siteValue">—</dd>
-          <dt>Controller</dt><dd id="controllerValue" class="mono">—</dd>
+          <dt>Mode</dt><dd id="modeValue">-</dd>
+          <dt>Site</dt><dd id="siteValue">-</dd>
+          <dt>Controller</dt><dd id="controllerValue" class="mono">-</dd>
         </dl>
         <p id="authHint" class="hint hidden">Session expired or not signed in.
           <button id="signInBtn" class="link" type="button">Sign in</button>
         </p>
+      </section>
+
+      <section class="panel">
+        <h2>Summary</h2>
+        <div class="summary-tiles">
+          <div><strong id="summaryDevices">-</strong><span>devices</span></div>
+          <div><strong id="summaryClients">-</strong><span>clients</span></div>
+          <div><strong id="summaryLinks">-</strong><span>links</span></div>
+          <div><strong id="summaryUnmanaged">-</strong><span>unmanaged</span></div>
+        </div>
+        <p id="summaryDetail" class="hint">Generate a diagram to see the site summary.</p>
       </section>
 
       <form id="filters" class="panel" autocomplete="off">
@@ -103,6 +114,10 @@
           <input id="unmanaged" class="filter" type="checkbox" checked>
           <span>Show LLDP / unmanaged neighbours</span>
         </label>
+        <label class="check">
+          <input id="showLegend" class="filter" type="checkbox" checked>
+          <span>Show legend on the diagram</span>
+        </label>
 
         <label class="field">
           <span>Focus (device, MAC or hostname)</span>
@@ -110,6 +125,17 @@
         </label>
         <p class="hint">Focus keeps the path from the gateway to that node, plus everything below it.</p>
       </form>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Devices &amp; ports</h2>
+          <button id="clearDeviceFilters" class="link" type="button">Clear</button>
+        </div>
+        <p class="hint">Untick a device to hide it and everything behind it. On a busy port (for example a VM host), collapse its clients into one card or hide them.</p>
+        <div id="deviceFilters" class="device-filters">
+          <p class="hint">Generate a diagram to load devices.</p>
+        </div>
+      </section>
 
       <section class="panel">
         <h2>Actions</h2>

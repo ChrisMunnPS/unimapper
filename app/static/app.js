@@ -22,6 +22,9 @@
   let pendingUploadXml = null;
   let passwordUserId = null;
   let confirmResolve = null;
+  let excludedDevices = new Set();
+  let portModes = new Map(); // "mac:port" -> "collapse" | "hide"
+  let topologyData = null;
 
   // -- helpers ---------------------------------------------------------
 
@@ -40,7 +43,17 @@
       hide_offline: String($("hideOffline").checked),
       unmanaged: String($("unmanaged").checked),
       ports_on_devices: String($("portsOnDevices").checked),
+      legend: String($("showLegend").checked),
       focus: $("focus").value.trim(),
+      exclude_devices: [...excludedDevices].join(","),
+      hide_ports: [...portModes]
+        .filter(([, mode]) => mode === "hide")
+        .map(([key]) => key)
+        .join(","),
+      collapse_ports: [...portModes]
+        .filter(([, mode]) => mode === "collapse")
+        .map(([key]) => key)
+        .join(","),
     });
     const vlan = $("vlan").value.trim();
     if (vlan) params.set("vlan", vlan);
@@ -59,6 +72,13 @@
       ports_on_devices: $("portsOnDevices").checked,
       focus: $("focus").value.trim(),
       vlan: vlan ? Number(vlan) : null,
+      exclude_devices: [...excludedDevices],
+      hide_ports: [...portModes]
+        .filter(([, mode]) => mode === "hide")
+        .map(([key]) => key),
+      collapse_ports: [...portModes]
+        .filter(([, mode]) => mode === "collapse")
+        .map(([key]) => key),
     };
   }
 
@@ -131,10 +151,12 @@
       `${s.edges ?? 0} links`,
       `${s.nodes ?? 0} shapes`,
     ];
+    if (s.collapsed_groups) bits.push(`${s.collapsed_groups} collapsed`);
     if (s.hidden_clients) bits.push(`${s.hidden_clients} clients hidden`);
     $("stats").textContent = `${data.site || "Site"} · ${bits.join(" · ")}`;
     lastSiteName = data.site || lastSiteName;
     if (data.revision) currentRevision = data.revision;
+    updateSummary(s);
     const warnings = $("warnings");
     warnings.innerHTML = "";
     for (const warning of data.warnings || []) {
@@ -143,6 +165,202 @@
       chip.textContent = warning;
       warnings.appendChild(chip);
     }
+  }
+
+  function updateSummary(stats) {
+    const s = stats || {};
+    $("summaryDevices").textContent = String(s.devices ?? 0);
+    $("summaryClients").textContent = String(s.clients ?? 0);
+    $("summaryLinks").textContent = String(s.edges ?? 0);
+    $("summaryUnmanaged").textContent = String(s.unmanaged ?? 0);
+
+    const familyNames = {
+      gateway: ["gateway", "gateways"],
+      switch: ["switch", "switches"],
+      ap: ["AP", "APs"],
+      pdu: ["PDU", "PDUs"],
+      nvr: ["NVR", "NVRs"],
+      other: ["other", "others"],
+    };
+    const detail = [];
+    const family = s.by_family || {};
+    const familyBits = Object.entries(familyNames)
+      .filter(([kind]) => family[kind])
+      .map(([kind, names]) => `${family[kind]} ${family[kind] === 1 ? names[0] : names[1]}`);
+    if (familyBits.length) detail.push(familyBits.join(" · "));
+    detail.push(`${s.wired_clients ?? 0} wired · ${s.wireless_clients ?? 0} Wi-Fi`);
+    if (s.collapsed_groups) {
+      detail.push(
+        `${s.collapsed_groups} port${s.collapsed_groups === 1 ? "" : "s"} collapsed (${s.collapsed_clients} client${s.collapsed_clients === 1 ? "" : "s"})`
+      );
+    }
+    if (s.hidden_devices) detail.push(`${s.hidden_devices} device(s) hidden`);
+    if (s.offline_devices) detail.push(`${s.offline_devices} offline device(s)`);
+    $("summaryDetail").textContent = detail.join(" · ");
+  }
+
+  function nodeEl(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function topologyParams() {
+    const params = new URLSearchParams({ hide_offline: String($("hideOffline").checked) });
+    const vlan = $("vlan").value.trim();
+    if (vlan) params.set("vlan", vlan);
+    return params;
+  }
+
+  async function loadTopology() {
+    const box = $("deviceFilters");
+    try {
+      const response = await api(`/api/topology?${topologyParams().toString()}`);
+      if (response.status === 401) {
+        box.replaceChildren(nodeEl("p", "hint", "Sign in to load device filters."));
+        return;
+      }
+      if (!response.ok) {
+        throw new Error(await errorDetail(response, `Could not load devices (${response.status})`));
+      }
+      topologyData = await response.json();
+      renderDeviceFilters();
+    } catch (error) {
+      box.replaceChildren(nodeEl("p", "hint", error.message || String(error)));
+    }
+  }
+
+  function renderDeviceFilters() {
+    const box = $("deviceFilters");
+    const devices = (topologyData && topologyData.devices) || [];
+    if (!topologyData) {
+      box.replaceChildren(nodeEl("p", "hint", "Generate a diagram to load devices."));
+      return;
+    }
+    if (!devices.length) {
+      box.replaceChildren(nodeEl("p", "hint", "No devices were returned by the controller."));
+      return;
+    }
+
+    // Drop selections for devices or ports that no longer exist.
+    const validMacs = new Set(devices.map((device) => device.mac));
+    for (const mac of [...excludedDevices]) {
+      if (!validMacs.has(mac)) excludedDevices.delete(mac);
+    }
+    const validPorts = new Set();
+    for (const device of devices) {
+      for (const port of device.ports || []) validPorts.add(`${device.mac}:${port.idx}`);
+    }
+    for (const key of [...portModes.keys()]) {
+      if (!validPorts.has(key)) portModes.delete(key);
+    }
+
+    const list = nodeEl("div", "device-list");
+    const byMac = new Map(devices.map((device) => [device.mac, device]));
+    const hiddenByParent = (mac) => {
+      const seen = new Set();
+      let current = byMac.get(mac);
+      while (current && current.parent && !seen.has(current.mac)) {
+        seen.add(current.mac);
+        if (excludedDevices.has(current.parent)) return true;
+        current = byMac.get(current.parent);
+      }
+      return false;
+    };
+    for (const device of devices) {
+      const row = nodeEl("div", "device-filter");
+      const parentHidden = hiddenByParent(device.mac);
+      row.classList.toggle("off", excludedDevices.has(device.mac) || parentHidden);
+
+      const head = nodeEl("label", "device-toggle");
+      const check = document.createElement("input");
+      check.type = "checkbox";
+      check.checked = !excludedDevices.has(device.mac);
+      check.disabled = parentHidden;
+      check.setAttribute("aria-label", `Include ${device.name}`);
+      check.addEventListener("change", () => {
+        if (check.checked) excludedDevices.delete(device.mac);
+        else excludedDevices.add(device.mac);
+        renderDeviceFilters();
+        refreshDiagram();
+      });
+      head.appendChild(check);
+
+      const text = nodeEl("span", "device-text");
+      const name = nodeEl("span", "device-name", device.name || device.mac);
+      const parts = [
+        device.ip,
+        device.model_name || device.model,
+        device.family,
+        device.online ? "" : "offline",
+        parentHidden ? "hidden with parent" : "",
+      ].filter(Boolean);
+      const sub = nodeEl("span", "device-sub", parts.join(" · "));
+      text.append(name, sub);
+      head.appendChild(text);
+      row.appendChild(head);
+
+      const ports = (device.ports || []).filter((port) => port.clients > 0);
+      if (ports.length || device.wireless_clients) {
+        const controls = nodeEl("div", "port-filters");
+        for (const port of ports) {
+          const key = `${device.mac}:${port.idx}`;
+          const line = nodeEl("div", "port-filter");
+          const label = nodeEl(
+            "span",
+            "port-label",
+            `${port.name || `Port ${port.idx}`} · ${port.clients} client${port.clients === 1 ? "" : "s"}`
+          );
+          if (port.samples && port.samples.length) label.title = port.samples.join(", ");
+          const select = document.createElement("select");
+          select.className = "port-mode";
+          select.setAttribute("aria-label", `${device.name} ${port.name || `port ${port.idx}`} clients`);
+          for (const [value, caption] of [
+            ["show", "Show"],
+            ["collapse", "Collapse"],
+            ["hide", "Hide"],
+          ]) {
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = caption;
+            select.appendChild(option);
+          }
+          select.value = portModes.get(key) || "show";
+          select.addEventListener("change", () => {
+            if (select.value === "show") portModes.delete(key);
+            else portModes.set(key, select.value);
+            refreshDiagram();
+          });
+          line.append(label, select);
+          controls.appendChild(line);
+        }
+        if (device.wireless_clients) {
+          controls.appendChild(
+            nodeEl(
+              "span",
+              "port-summary",
+              `${device.wireless_clients} wireless client${device.wireless_clients === 1 ? "" : "s"}`
+            )
+          );
+        }
+        row.appendChild(controls);
+      }
+      list.appendChild(row);
+    }
+    box.replaceChildren(list);
+  }
+
+  function refreshDiagram() {
+    loadDiagram(false);
+    loadVersions();
+  }
+
+  function clearDeviceFilters() {
+    excludedDevices.clear();
+    portModes.clear();
+    renderDeviceFilters();
+    refreshDiagram();
   }
 
   function showError(message) {
@@ -210,6 +428,7 @@
     }
     await loadDiagram(false);
     await loadVersions();
+    await loadTopology();
   }
 
   function openAppLogin() {
@@ -1330,6 +1549,7 @@
       if (!$("reportView").classList.contains("hidden")) await openReport(true);
       else await loadDiagram(true);
       await loadVersions();
+      await loadTopology();
     });
     $("downloadBtn").addEventListener("click", () => {
       // Keep any manual edits the embed has reported back to us.
@@ -1385,7 +1605,10 @@
       closeDialog("saveDialog");
     });
     $("viewingBadge").addEventListener("click", () => loadDiagram(false));
+    $("clearDeviceFilters").addEventListener("click", clearDeviceFilters);
     $("portsOnDevices").addEventListener("change", syncPortOption);
+    $("vlan").addEventListener("input", debounce(() => loadTopology(), 700));
+    $("hideOffline").addEventListener("change", debounce(() => loadTopology(), 700));
     syncPortOption();
 
     document.querySelectorAll(".filter").forEach((element) => {

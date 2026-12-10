@@ -234,5 +234,6 @@ class Graph:
     edges: list[Edge] = field(default_factory=list)
     stats: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    legend: bool = True
     width: float = 0
     height: float = 0

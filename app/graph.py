@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections import deque
-from dataclasses import dataclass
-from typing import Optional
+from collections import defaultdict, deque
+from dataclasses import dataclass, field
+from typing import Iterable, Optional
 
 from app import catalog, panels
 from app.models import Device, Edge, Graph, Node, Port, Snapshot
@@ -26,10 +26,18 @@ class Filters:
     # Show the attachment port next to the IP on device/client cards, and
     # keep it off the connection line.
     ports_on_devices: bool = True
+    # Per-device and per-port exclusions. MACs are canonicalised and values
+    # are de-duplicated/sorted so the save scope stays stable.
+    exclude_devices: list[str] = field(default_factory=list)
+    hide_ports: list[str] = field(default_factory=list)  # "mac:port"
+    collapse_ports: list[str] = field(default_factory=list)  # "mac:port"
+    legend: bool = True
 
     def normalised(self) -> "Filters":
         clients = self.clients if self.clients in ("all", "wired", "none") else "wired"
         labels = self.labels if self.labels in ("ports", "speeds", "none") else "ports"
+        hide_ports = parse_port_keys(self.hide_ports)
+        collapse_ports = [key for key in parse_port_keys(self.collapse_ports) if key not in hide_ports]
         return Filters(
             clients=clients,
             hide_offline=self.hide_offline,
@@ -39,7 +47,46 @@ class Filters:
             labels=labels,
             focus=(self.focus or "").strip(),
             ports_on_devices=bool(self.ports_on_devices),
+            exclude_devices=parse_device_macs(self.exclude_devices),
+            hide_ports=hide_ports,
+            collapse_ports=collapse_ports,
+            legend=bool(self.legend),
         )
+
+
+def canonical_mac(value: str) -> str:
+    """Normalise MAC spellings to lower-case colon pairs when possible."""
+    raw = re.sub(r"[^0-9a-f]", "", (value or "").lower())
+    if len(raw) == 12:
+        return ":".join(raw[i : i + 2] for i in range(0, 12, 2))
+    return (value or "").strip().lower()
+
+
+def parse_device_macs(values: Iterable[str] | str) -> list[str]:
+    if isinstance(values, str):
+        values = values.split(",")
+    found = {canonical_mac(item) for item in values if (item or "").strip()}
+    found.discard("")
+    return sorted(found)
+
+
+def parse_port_keys(values: Iterable[str] | str) -> list[str]:
+    if isinstance(values, str):
+        values = values.split(",")
+    keys: set[str] = set()
+    for item in values:
+        text = (item or "").strip().lower()
+        if not text:
+            continue
+        mac, _, port = text.rpartition(":")
+        if not port.isdigit():
+            mac, _, port = text.rpartition("/")
+        if not mac or not port.isdigit():
+            continue
+        index = int(port)
+        if 1 <= index <= 4096:
+            keys.add(f"{canonical_mac(mac)}:{index}")
+    return sorted(keys)
 
 
 def slug(value: str) -> str:
@@ -162,12 +209,42 @@ def _uplink_label(
     return " · ".join(parts)
 
 
+def _excluded_device_macs(devices: Iterable[Device], requested: Iterable[str]) -> set[str]:
+    """Expand requested device exclusions to their downstream subtree.
+
+    Removing a switch or AP while leaving its children on the canvas would
+    produce disconnected nodes, so hiding a device hides everything behind it.
+    """
+    roots = {canonical_mac(mac) for mac in requested}
+    roots.discard("")
+    if not roots:
+        return set()
+    children: dict[str, list[str]] = defaultdict(list)
+    for device in devices:
+        if device.uplink and device.uplink.parent_mac:
+            children[canonical_mac(device.uplink.parent_mac)].append(canonical_mac(device.mac))
+    excluded = set(roots)
+    stack = list(roots)
+    while stack:
+        for child in children.get(stack.pop(), ()):
+            if child not in excluded:
+                excluded.add(child)
+                stack.append(child)
+    return excluded
+
+
 def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
     filters = (filters or Filters()).normalised()
     warnings = list(snapshot.warnings)
 
-    devices = [d for d in snapshot.devices if (not filters.hide_offline or d.online)]
+    excluded = _excluded_device_macs(snapshot.devices, filters.exclude_devices)
+    devices = [
+        d
+        for d in snapshot.devices
+        if (not filters.hide_offline or d.online) and canonical_mac(d.mac) not in excluded
+    ]
     devices.sort(key=lambda d: (catalog.family_rank(d.family), (d.name or d.mac).lower()))
+    hidden_devices = sum(1 for d in snapshot.devices if canonical_mac(d.mac) in excluded)
 
     nodes: dict[str, Node] = {}
     for dev in devices:
@@ -297,9 +374,72 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
     if filters.vlan is not None:
         pool = [c for c in pool if c.vlan == filters.vlan]
     pool.sort(key=lambda c: (not c.wired, (c.hostname or c.ip or c.mac).lower()))
-    shown = pool[: filters.max_clients]
-    hidden_clients = len(pool) - len(shown)
+
+    hide_ports = set(filters.hide_ports)
+    collapse_ports = set(filters.collapse_ports)
+    groups: dict[str, list] = defaultdict(list)
+    individual = []
+    hidden_by_port = 0
+    for client in pool:
+        key = ""
+        if client.wired and client.switch_mac and client.switch_port:
+            key = f"{canonical_mac(client.switch_mac)}:{client.switch_port}"
+        if key and key in hide_ports:
+            hidden_by_port += 1
+            continue
+        if key and key in collapse_ports:
+            groups[key].append(client)
+            continue
+        individual.append(client)
+
+    shown = individual[: filters.max_clients]
+    hidden_by_limit = len(individual) - len(shown)
     unattached = 0
+
+    for key in sorted(groups):
+        members = groups[key]
+        first = members[0]
+        source = node_by_mac.get(canonical_mac(first.switch_mac))
+        if not source:
+            unattached += len(members)
+            continue
+        port = first.switch_port
+        vlans = sorted({member.vlan for member in members if member.vlan is not None})
+        count = len(members)
+        sublabel = f"Port {port}" if port else ""
+        if len(vlans) == 1:
+            sublabel = f"{sublabel} · VLAN {vlans[0]}" if sublabel else f"VLAN {vlans[0]}"
+        elif len(vlans) > 1:
+            sublabel = f"{sublabel} · {len(vlans)} VLANs" if sublabel else f"{len(vlans)} VLANs"
+        nid = f"n:agg:{slug(first.switch_mac)}:{port}"
+        nodes[nid] = Node(
+            id=nid,
+            kind="client",
+            label=f"{count} client" + ("" if count == 1 else "s"),
+            sublabel=sublabel,
+            width=panels.CLIENT_WIDTH,
+            height=panels.CLIENT_HEIGHT,
+            meta={
+                "family": "client",
+                "wired": True,
+                "aggregate": True,
+                "count": count,
+                "port": port,
+                "vlans": vlans,
+                "online": any(member.online for member in members),
+                "names": [member.hostname or member.ip or member.mac for member in members[:6]],
+            },
+        )
+        edges.append(
+            Edge(
+                id=_edge_id(source.id, nid, port, "client"),
+                source=source.id,
+                target=nid,
+                label="" if filters.ports_on_devices or filters.labels == "none" else f"Port {port}",
+                kind="client",
+                source_port=port,
+            )
+        )
 
     for client in shown:
         source_mac = client.switch_mac if client.wired else ""
@@ -353,27 +493,72 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
             )
         )
 
-    if hidden_clients:
-        warnings.append(f"{hidden_clients} client(s) hidden by the max-clients limit.")
+    if hidden_by_limit:
+        warnings.append(
+            f"{hidden_by_limit} client{'s' if hidden_by_limit != 1 else ''} hidden by the max-clients limit."
+        )
+    if hidden_by_port:
+        warnings.append(
+            f"{hidden_by_port} client{'s' if hidden_by_port != 1 else ''} hidden by port filters."
+        )
+    if hidden_devices:
+        warnings.append(
+            f"{hidden_devices} device{'s' if hidden_devices != 1 else ''} hidden by device filters "
+            "(including downstream devices)."
+        )
     if unattached:
-        warnings.append(f"{unattached} client(s) skipped because their parent device was not in the diagram.")
+        warnings.append(
+            f"{unattached} client{'s' if unattached != 1 else ''} skipped because their parent device was not in the diagram."
+        )
 
     graph = Graph(
         title=snapshot.site_name or snapshot.site,
         nodes=list(nodes.values()),
         edges=edges,
         warnings=warnings,
+        legend=filters.legend,
     )
 
     if filters.focus:
         graph = _apply_focus(graph, filters.focus, warnings)
 
+    device_nodes = [
+        n for n in graph.nodes if n.kind not in ("client", "unmanaged", "internet", "legend")
+    ]
+    client_nodes = [n for n in graph.nodes if n.kind == "client"]
+    clients = sum(
+        int(n.meta.get("count", 1)) if n.meta.get("aggregate") else 1 for n in client_nodes
+    )
+    collapsed_groups = sum(1 for n in client_nodes if n.meta.get("aggregate"))
+    collapsed_clients = sum(
+        int(n.meta.get("count", 0)) for n in client_nodes if n.meta.get("aggregate")
+    )
+    wired_clients = sum(
+        (int(n.meta.get("count", 1)) if n.meta.get("aggregate") else 1)
+        for n in client_nodes
+        if n.meta.get("wired")
+    )
+    by_family: dict[str, int] = {}
+    for node in device_nodes:
+        by_family[node.kind] = by_family.get(node.kind, 0) + 1
     graph.stats = {
         "nodes": len(graph.nodes),
         "edges": len(graph.edges),
-        "devices": sum(1 for n in graph.nodes if n.kind not in ("client", "unmanaged", "internet")),
-        "clients": sum(1 for n in graph.nodes if n.kind == "client"),
-        "hidden_clients": hidden_clients,
+        "devices": len(device_nodes),
+        "clients": clients,
+        "client_cards": len(client_nodes),
+        "wired_clients": wired_clients,
+        "wireless_clients": clients - wired_clients,
+        "unmanaged": sum(1 for n in graph.nodes if n.kind == "unmanaged"),
+        "online_devices": sum(1 for n in device_nodes if n.meta.get("online")),
+        "offline_devices": sum(1 for n in device_nodes if not n.meta.get("online")),
+        "by_family": by_family,
+        "collapsed_groups": collapsed_groups,
+        "collapsed_clients": collapsed_clients,
+        "hidden_clients": hidden_by_limit + hidden_by_port,
+        "hidden_by_limit": hidden_by_limit,
+        "hidden_by_port": hidden_by_port,
+        "hidden_devices": hidden_devices,
         "unattached_clients": unattached,
     }
     return graph

@@ -104,6 +104,14 @@ def scope_key(filters: Filters) -> str:
         "focus": (filters.focus or "").strip().lower(),
         "ports_on_devices": bool(filters.ports_on_devices),
     }
+    # Only include the newer selectors when used, so scopes saved before they
+    # existed keep matching their own filter combinations.
+    if filters.exclude_devices:
+        payload["exclude_devices"] = sorted(filters.exclude_devices)
+    if filters.hide_ports:
+        payload["hide_ports"] = sorted(filters.hide_ports)
+    if filters.collapse_ports:
+        payload["collapse_ports"] = sorted(filters.collapse_ports)
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()[:24]
 
@@ -138,6 +146,12 @@ def scope_label(filters: Filters) -> str:
     focus = (filters.focus or "").strip()
     if focus:
         parts.append(f"focus: {focus}")
+    if filters.exclude_devices:
+        parts.append(f"{len(filters.exclude_devices)} device(s) hidden")
+    if filters.hide_ports:
+        parts.append(f"clients hidden on {len(filters.hide_ports)} port(s)")
+    if filters.collapse_ports:
+        parts.append(f"clients collapsed on {len(filters.collapse_ports)} port(s)")
     return " · ".join(parts)
 
 

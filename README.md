@@ -7,7 +7,7 @@ UniMapper pulls devices, uplinks, port tables, PoE state, LLDP neighbours and cl
 The app ships with a demo site, so it runs before you connect anything. It has a light/dark UI that follows the operating system until you choose a theme, then remembers your choice.
 
 ![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
-![version](https://img.shields.io/badge/version-0.7.0-16a34a)
+![version](https://img.shields.io/badge/version-0.8.0-16a34a)
 
 ## Quick start (demo)
 
@@ -103,7 +103,9 @@ UNIFI_API_KEY=...
 - **VLAN** — filters clients to a VLAN.
 - **Hide offline** — removes offline devices/clients.
 - **LLDP neighbours** — dashed unmanaged nodes for non-UniFi gear.
+- **Devices & ports** — untick a device to hide it and its downstream subtree. For a busy switch port (a VM host, for example), set its clients to **Show**, **Collapse** (one summary card with a client count) or **Hide**. This keeps a rack of LXC containers from dominating the canvas.
 - **Focus** — keeps the path from the gateway to a device/client plus everything below it. Great for tracing one run.
+- **Legend** — the diagram carries a theme-aware key for link media, wireless/LLDP dashes and switch port states. Turn it off when you want a bare drawing.
 - **Theme** — the sun/moon button switches light/dark; the first visit follows the OS preference and the choice is stored in `localStorage`.
 
 Buttons:
@@ -111,6 +113,8 @@ Buttons:
 - **Download .drawio** — plain, uncompressed XML (diffable in git).
 - **Export PNG from draw.io** — asks the embedded editor to export `xmlpng`.
 - **Refresh inventory** — bypasses the snapshot cache.
+
+The sidebar also shows a live **Summary** of the current diagram: device and client counts, links, unmanaged neighbours, the device mix by family, wired/Wi-Fi split and how many clients are collapsed or hidden.
 
 With `DRAWIO_EMBED=false` (the code default) the page shows a server-rendered SVG preview instead of the editor. Turn the embed on only for a local draw.io container or a cloud editor you trust with the topology.
 
@@ -165,6 +169,7 @@ Legacy controllers are asked for `wlanconf`, `firewallrule`, `firewallgroup`, `f
 - **Port-accurate switch panels**: one tick per port, coloured green (up), amber (PoE), purple (SFP/fiber), grey (down). Edges anchor to the actual port position.
 - Uplink labels with port, speed and PoE; dashed blue for wireless mesh, dotted grey for LLDP.
 - Clients as small cards attached to their switch port or AP.
+- A theme-aware legend for link media, wireless/LLDP dashes and port states (optional).
 - Device tooltips with model, firmware, MAC, load, temperature, PoE draw, update state, tags and online state.
 
 All shapes are native draw.io primitives, so files stay editable. Device artwork is optional and embedded into the file as data URIs (see below), so an exported `.drawio` remains self-contained. Wide client/device branches wrap into rows (1800 px by default), so a 40-client site stays a readable block instead of an 8,000 px strip.
@@ -238,6 +243,8 @@ app/
   drawio.py          .drawio XML emitter (port panels, anchors, styles)
   preview.py         server-rendered SVG preview
   icons.py           optional operator icon pack (model/family matching, data URIs)
+  legend.py          link/port legend shared by draw.io and SVG
+  topology.py        device/port inventory for the filter picker
   panels.py          shared panel geometry
   templates/         UI shell
   static/            CSS, theme bootstrap, embed handshake JS
@@ -263,6 +270,7 @@ tests/
 | `GET /api/versions/{id}.drawio` | download a version |
 | `DELETE /api/versions/{id}` | delete a version (editor/admin) |
 | `GET /api/status` | mode, auth state, site, controller, current user |
+| `GET /api/topology` | devices, ports and per-port client counts for the filter picker |
 | `POST /api/auth/login` | controller `{username,password}` → `ok` or `totp_required` |
 | `POST /api/auth/totp` | `{code}` to finish a 2FA controller login |
 | `GET /api/diagram` | `{xml, stats, warnings, revision}` for current filters |
@@ -273,7 +281,7 @@ tests/
 | `GET /api/report.md` | Markdown report download |
 | `GET /api/health` | liveness |
 
-Diagram query parameters: `clients=all|wired|none`, `labels=ports|speeds|none`, `ports_on_devices`, `hide_offline`, `unmanaged`, `max_clients`, `vlan`, `focus`, `refresh`, `theme=light|dark` (preview only).
+Diagram query parameters: `clients=all|wired|none`, `labels=ports|speeds|none`, `ports_on_devices`, `hide_offline`, `unmanaged`, `max_clients`, `vlan`, `focus`, `exclude_devices`, `hide_ports`, `collapse_ports`, `legend`, `refresh`, `theme=light|dark` (preview only).
 
 ## Tests
 

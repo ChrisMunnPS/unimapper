@@ -6,6 +6,27 @@ All notable changes to UniMapper are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-10
+
+### Added
+
+- **Per-device and per-port filtering**: the sidebar lists every controller
+  device with its attached wired clients. Untick a device to hide it and its
+  downstream subtree, or set a busy port to **Show**, **Collapse** or **Hide**.
+  Collapsing replaces all clients on that port with one card showing the count,
+  VLANs and a tooltip sample, so VM/LXC hosts no longer flood the canvas.
+- `GET /api/topology` exposes the device/port inventory (including client
+  counts and sample hostnames) for the picker; it respects `vlan` and
+  `hide_offline`.
+- **Diagram legend**: an optional theme-aware key for copper/fiber/wireless/
+  LLDP/client links and switch port states, rendered in both `.drawio` and the
+  SVG preview. Toggle it with **Show legend on the diagram**.
+- **Live summary panel**: devices, clients, links, unmanaged neighbours, device
+  mix by family, wired/Wi-Fi split and collapsed/hidden counts.
+- New diagram selectors `exclude_devices`, `hide_ports` and `collapse_ports`.
+  They participate in saved-version scopes and labels; legacy scopes keep their
+  hashes because the new fields are only included when used.
+
 ## [0.7.0] - 2026-12-10
 
 ### Added

@@ -10,6 +10,7 @@ The app ships with a demo site, so it runs before you connect anything. It has a
 
 ![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
 ![version](https://img.shields.io/badge/version-0.9.0-16a34a)
+![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 
 ## Quick start (demo)
 
@@ -227,6 +228,13 @@ UniMapper follows [Semantic Versioning](https://semver.org/) and [Keep a Changel
 - Release notes: [CHANGELOG.md](CHANGELOG.md)
 - Tag releases on `main` (`vMAJOR.MINOR.PATCH`).
 - Add a changelog entry before tagging; never rewrite a published tag.
+- CI runs the unit tests, `compileall`, a JavaScript syntax check and a Docker build on every push and pull request.
+
+## License
+
+UniMapper is released under the [Apache License 2.0](LICENSE), with attribution in [NOTICE](NOTICE).
+
+You may use, modify and redistribute it, including commercially, provided you keep the license and attribution notices. The license includes an express patent grant and does not grant rights to the project name or any vendor trademarks.
 
 ## Project layout
 

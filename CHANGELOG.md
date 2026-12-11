@@ -6,6 +6,17 @@ All notable changes to UniMapper are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Apache-2.0 license, `NOTICE` and `pyproject.toml` project metadata.
+- GitHub Actions CI: unit tests, `compileall`, JavaScript syntax check and a
+  Docker build on every push and pull request.
+- Weekly Dependabot updates for pip, GitHub Actions and the Docker base image.
+
+### Changed
+
+- `SECURITY.md` now lists the 0.9.x line as the supported version.
+
 ## [0.9.0] - 2026-12-10
 
 ### Added

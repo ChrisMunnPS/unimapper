@@ -35,6 +35,7 @@ RAW_DEVICE = {
         "port_idx": 2,
         "type": "wired",
         "speed": 1000,
+        "rssi": 42,
     },
     "lldp_table": [
         {
@@ -60,6 +61,7 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(device.uplink.parent_mac, "aa:bb:cc:00:00:01")
         self.assertEqual(device.uplink.port_idx, 2)
         self.assertEqual(device.uplink.remote_port, 9)
+        self.assertEqual(device.uplink.rssi, -42)
         self.assertEqual(device.lldp[0].mac, "aa:bb:cc:dd:ee:ff")
         self.assertEqual(device.lldp[0].local_port, 1)
 
@@ -72,6 +74,25 @@ class CollectTests(unittest.TestCase):
         self.assertTrue(client.wired)
         self.assertEqual(client.switch_port, 4)
         self.assertEqual(client.vlan, 20)
+
+    def test_signal_is_normalised_to_negative_dbm(self):
+        # Some firmware reports the magnitude; legacy and integration adapters
+        # must agree so the diagram does not mix "51 dBm" and "-53 dBm".
+        positive = collect.client_from_legacy(
+            {"mac": "11:22:33:44:55:66", "signal": 51}, {}
+        )
+        negative = collect.client_from_legacy(
+            {"mac": "11:22:33:44:55:67", "signal": -53}, {}
+        )
+        missing = collect.client_from_legacy({"mac": "11:22:33:44:55:68"}, {})
+        integrated = collect.client_from_integration(
+            {"mac": "11:22:33:44:55:69", "signal": 47}
+        )
+
+        self.assertEqual(positive.signal, -51)
+        self.assertEqual(negative.signal, -53)
+        self.assertIsNone(missing.signal)
+        self.assertEqual(integrated.signal, -47)
 
 
 if __name__ == "__main__":

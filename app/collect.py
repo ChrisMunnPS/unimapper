@@ -38,6 +38,14 @@ def as_int(value: Any, default: int = 0) -> int:
         return default
 
 
+def as_dbm(value: Any) -> Optional[int]:
+    """Signal strength is <= 0 dBm; some firmware reports the magnitude."""
+    number = as_int(value, 0)
+    if not number:
+        return None
+    return -abs(number)
+
+
 def as_float(value: Any, default: float = 0.0) -> float:
     try:
         return float(value)
@@ -692,7 +700,7 @@ def device_from_legacy(
             type=uplink_type,
             speed=as_int(uplink_raw.get("speed")),
             media=str(uplink_raw.get("media") or ""),
-            rssi=as_int(uplink_raw.get("rssi"), 0) or None,
+            rssi=as_dbm(uplink_raw.get("rssi")),
             lag=_port_lag(uplink_raw, lag_members),
         )
 
@@ -751,7 +759,7 @@ def client_from_legacy(raw: dict, net_by_id: dict[str, Network]) -> Client:
         switch_port=as_int(raw.get("sw_port")) or None,
         ap_mac=str(raw.get("ap_mac") or "").lower(),
         essid=str(raw.get("essid") or ""),
-        signal=as_int(raw.get("signal")) if raw.get("signal") is not None else None,
+        signal=as_dbm(raw.get("signal")),
         vlan=vlan,
         network_id=net_id,
         online=True,
@@ -902,7 +910,7 @@ def client_from_integration(raw: dict) -> Client:
         switch_port=as_int(raw.get("switchPort") or raw.get("sw_port")) or None,
         ap_mac=str(raw.get("apMac") or raw.get("ap_mac") or "").lower(),
         essid=str(raw.get("essid") or raw.get("wifiName") or ""),
-        signal=as_int(raw.get("signal")) if raw.get("signal") is not None else None,
+        signal=as_dbm(raw.get("signal")),
         vlan=as_int(raw.get("vlan"), 0) or None,
         online=True,
     )

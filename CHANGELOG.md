@@ -15,6 +15,9 @@ All notable changes to UniMapper are documented here. The format follows
 
 ### Fixed
 
+- Wireless signal strengths are normalised to negative dBm, so controllers that
+  report the magnitude (for example `51`) no longer produce labels that mix
+  `51 dBm` with `-53 dBm`.
 - 2FA codes are normalised to ASCII digits, so authenticator displays such as
   `123 456` or `123-456` are accepted instead of being sent with separators. The
   controller sign-in field now shows the expected 6-digit format.

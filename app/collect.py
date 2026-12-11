@@ -730,7 +730,7 @@ def device_from_legacy(
         model_name=str(entry.get("name") or model),
         type=device_type,
         family=str(entry.get("family") or "other"),
-        ip=str(raw.get("ip") or ""),
+        ip=str(raw.get("lan_ip") or raw.get("ip") or ""),
         version=version,
         adopted=as_bool(raw.get("adopted", True)),
         state=as_int(raw.get("state"), 1),
@@ -885,7 +885,9 @@ def device_from_integration(raw: dict) -> Device:
         model_name=str(entry.get("name") or model),
         type=device_type,
         family=str(entry.get("family") or "other"),
-        ip=str(raw.get("ipAddress") or raw.get("ip") or ""),
+        ip=str(
+            raw.get("lanIp") or raw.get("lan_ip") or raw.get("ipAddress") or raw.get("ip") or ""
+        ),
         version=version,
         adopted=True,
         state=1 if str(raw.get("state") or "").upper() in ("ONLINE", "CONNECTED", "1", "") else 0,

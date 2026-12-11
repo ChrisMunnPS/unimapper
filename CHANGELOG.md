@@ -20,6 +20,9 @@ All notable changes to UniMapper are documented here. The format follows
 
 ### Fixed
 
+- Gateway cards now prefer the controller's LAN/management address (`lan_ip` /
+  `lanIp`) instead of the WAN address, so a UDM no longer shows its public
+  `100.x` address next to the Internet node that already reports it.
 - Printing the in-app site report now forces dark text and light table rules, so
   a dark-themed session no longer prints pale text on white paper.
 - Wireless signal strengths are normalised to negative dBm, so controllers that

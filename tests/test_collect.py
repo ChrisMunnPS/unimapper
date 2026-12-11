@@ -75,6 +75,40 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(client.switch_port, 4)
         self.assertEqual(client.vlan, 20)
 
+    def test_gateway_prefers_lan_management_address(self):
+        # UDM consoles report the WAN address in `ip` and the management
+        # address in `lan_ip`; the diagram should show the LAN address.
+        gateway = collect.device_from_legacy(
+            {
+                "mac": "AA:BB:CC:00:00:01",
+                "model": "UDMPRO",
+                "type": "udm",
+                "ip": "100.66.154.188",
+                "lan_ip": "192.168.1.1",
+            },
+            {},
+        )
+        self.assertEqual(gateway.ip, "192.168.1.1")
+
+    def test_switch_without_lan_ip_keeps_its_address(self):
+        device = collect.device_from_legacy(
+            {"mac": "AA:BB:CC:00:00:10", "model": "USL24P", "type": "usw", "ip": "10.0.0.2"},
+            {},
+        )
+        self.assertEqual(device.ip, "10.0.0.2")
+
+    def test_integration_gateway_prefers_lan_address(self):
+        gateway = collect.device_from_integration(
+            {
+                "mac": "AA:BB:CC:00:00:01",
+                "model": "UDMPRO",
+                "type": "UDM",
+                "ipAddress": "100.66.154.188",
+                "lanIp": "192.168.1.1",
+            }
+        )
+        self.assertEqual(gateway.ip, "192.168.1.1")
+
     def test_signal_is_normalised_to_negative_dbm(self):
         # Some firmware reports the magnitude; legacy and integration adapters
         # must agree so the diagram does not mix "51 dBm" and "-53 dBm".

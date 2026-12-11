@@ -1,6 +1,8 @@
 # UniMapper
 
-Automatic, editable [draw.io](https://www.drawio.com/) diagrams from a Ubiquiti UniFi Network controller.
+**UniFi topology diagrams for draw.io** - automatic, local-first, natively editable.
+
+UniMapper is not a general-purpose mapper: it reads a Ubiquiti UniFi Network controller and writes a [draw.io](https://www.drawio.com/) file.
 
 UniMapper pulls devices, uplinks, port tables, PoE state, LLDP neighbours and clients, lays the topology out automatically, and emits a native `.drawio` file. It can also embed the draw.io editor in the page - either **app.diagrams.net** or a **self-hosted** `jgraph/drawio` instance.
 

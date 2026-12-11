@@ -246,7 +246,12 @@ async def lifespan(app: FastAPI):
         store.close()
 
 
-app = FastAPI(title="UniMapper", version=__version__, lifespan=lifespan)
+app = FastAPI(
+    title="UniMapper",
+    description="UniFi topology diagrams for draw.io.",
+    version=__version__,
+    lifespan=lifespan,
+)
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 
 

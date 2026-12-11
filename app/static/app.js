@@ -157,6 +157,7 @@
     lastSiteName = data.site || lastSiteName;
     if (data.revision) currentRevision = data.revision;
     updateSummary(s);
+    updateWan(data.wan);
     const warnings = $("warnings");
     warnings.innerHTML = "";
     for (const warning of data.warnings || []) {
@@ -165,6 +166,51 @@
       chip.textContent = warning;
       warnings.appendChild(chip);
     }
+  }
+
+  function formatUptime(seconds) {
+    const total = Number(seconds);
+    if (!Number.isFinite(total) || total <= 0) return "";
+    const days = Math.floor(total / 86400);
+    const hours = Math.floor((total % 86400) / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    if (days) return `${days}d ${hours}h`;
+    if (hours) return `${hours}h ${minutes}m`;
+    return `${minutes}m`;
+  }
+
+  function setWanRow(id, text) {
+    const value = $(id);
+    const label = value.previousElementSibling;
+    const show = Boolean(text);
+    value.textContent = show ? text : "";
+    value.classList.toggle("hidden", !show);
+    if (label) label.classList.toggle("hidden", !show);
+  }
+
+  function updateWan(wan) {
+    const panel = $("wanPanel");
+    if (!wan) {
+      panel.classList.add("hidden");
+      return;
+    }
+    panel.classList.remove("hidden");
+    const status = $("wanStatus");
+    const tone = wan.tone || "muted";
+    status.className = `badge ${tone}`;
+    status.textContent = { ok: "Healthy", warn: "Degraded", error: "Unhealthy", muted: "Unknown" }[tone] || "Unknown";
+    status.title = wan.status || "";
+    setWanRow("wanIsp", wan.isp || "");
+    setWanRow("wanIp", wan.ip || "");
+    setWanRow(
+      "wanLatency",
+      wan.latency != null ? `${Math.round(Number(wan.latency))} ms` : ""
+    );
+    const throughput = [];
+    if (wan.down != null) throughput.push(`↓ ${Math.round(Number(wan.down))}`);
+    if (wan.up != null) throughput.push(`↑ ${Math.round(Number(wan.up))}`);
+    setWanRow("wanThroughput", throughput.length ? `${throughput.join(" / ")} Mbps` : "");
+    setWanRow("wanUptime", formatUptime(wan.uptime));
   }
 
   function updateSummary(stats) {

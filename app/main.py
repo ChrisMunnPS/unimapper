@@ -19,6 +19,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
 from app import __version__, auth, drawio, icons, layout, preview, report, topology, totp, versions
+from app import health as health_mod
 from app import graph as graph_mod
 from app.config import Settings, get_settings
 from app.controllers.base import AuthRequired, ControllerError, ControllerStatus
@@ -634,6 +635,7 @@ async def diagram(
     return {
         "xml": xml,
         "stats": graph.stats,
+        "wan": health_mod.wan_summary(snapshot),
         "warnings": graph.warnings,
         "width": round(graph.width),
         "height": round(graph.height),

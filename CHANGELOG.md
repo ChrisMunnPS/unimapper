@@ -8,6 +8,9 @@ All notable changes to UniMapper are documented here. The format follows
 
 ### Added
 
+- A **WAN health** panel in the sidebar shows the controller's WAN status, ISP,
+  public address, latency, throughput and uptime. It merges the `www` and `wan`
+  health items into one record and hides rows the controller did not report.
 - Apache-2.0 license, `NOTICE` and `pyproject.toml` project metadata.
 - GitHub Actions CI: unit tests, `compileall`, JavaScript syntax check and a
   Docker build on every push and pull request.

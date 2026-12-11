@@ -173,6 +173,9 @@ class HealthItem:
     isp: str = ""
     uptime: int = 0
     users: Optional[int] = None
+    latency: Optional[float] = None
+    down: Optional[float] = None
+    up: Optional[float] = None
 
 
 @dataclass

@@ -637,6 +637,9 @@ def health_from_legacy(raw: Iterable[dict]) -> list[HealthItem]:
                 isp=str(item.get("isp_name") or ""),
                 uptime=as_int(item.get("uptime")),
                 users=users if users else None,
+                latency=as_optional_float(item.get("latency")),
+                down=down,
+                up=up,
             )
         )
     return out

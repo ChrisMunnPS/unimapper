@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Iterable
 
 from app import __version__, catalog
+from app.health import tone as _health_tone
 from app.models import Client, Network, Snapshot
 
 
@@ -74,17 +75,6 @@ def _network_for(client: Client, net_by_id: dict[str, Network], net_by_vlan: dic
     if not network and client.vlan is not None:
         network = net_by_vlan.get(client.vlan)
     return network
-
-
-def _health_tone(status: str) -> str:
-    value = (status or "").lower()
-    if value in ("ok", "up", "connected", "good", "online"):
-        return "ok"
-    if value in ("warn", "warning", "degraded"):
-        return "warn"
-    if value:
-        return "error"
-    return "muted"
 
 
 def _device_uplink(device, device_names: dict[str, str]) -> str:

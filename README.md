@@ -118,7 +118,7 @@ Buttons:
 - **Export PNG from draw.io** — asks the embedded editor to export `xmlpng`.
 - **Refresh inventory** — bypasses the snapshot cache.
 
-The sidebar also shows a live **Summary** of the current diagram: device and client counts, links, unmanaged neighbours, the device mix by family, wired/Wi-Fi split, VLAN/trunk/LAG/STP/disabled port counts and how many clients are collapsed or hidden. A **WAN** panel above it surfaces the controller's WAN health — status, ISP, public address, latency, throughput and uptime — and hides fields the controller does not report.
+The sidebar also shows a live **Summary** of the current diagram: device and client counts, links, unmanaged neighbours, the device mix by family, wired/Wi-Fi split, VLAN/trunk/LAG/STP/disabled port counts and how many clients are collapsed or hidden. A **WAN** panel above it surfaces the controller's WAN health — status, ISP, public address, latency, throughput and uptime — and hides fields the controller does not report. The **Internet** node on the diagram shows the WAN address and latency, with a health-tinted cloud.
 
 With `DRAWIO_EMBED=false` (the code default) the page shows a server-rendered SVG preview instead of the editor. Turn the embed on only for a local draw.io container or a cloud editor you trust with the topology.
 

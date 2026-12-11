@@ -5,7 +5,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import health
+from app.controllers.demo import demo_snapshot
+from app.drawio import emit_drawio
+from app.graph import INTERNET_ID, Filters, build_graph
 from app.models import HealthItem, Snapshot
+from app.preview import emit_svg
 
 
 def _snapshot(items):
@@ -78,6 +82,34 @@ class WanSummaryTests(unittest.TestCase):
         self.assertEqual(health.tone("degraded"), "warn")
         self.assertEqual(health.tone("down"), "error")
         self.assertEqual(health.tone(""), "muted")
+
+
+class InternetNodeTests(unittest.TestCase):
+    def test_internet_node_carries_wan_health(self):
+        graph = build_graph(demo_snapshot(), Filters())
+        node = next(n for n in graph.nodes if n.id == INTERNET_ID)
+
+        self.assertEqual(node.sublabel, "203.0.113.42 · 4 ms")
+        self.assertEqual(node.meta["wan_tone"], "ok")
+        self.assertEqual(node.meta["wan_isp"], "Example Fiber")
+
+    def test_internet_node_is_plain_without_health(self):
+        snapshot = demo_snapshot()
+        snapshot.health = []
+        graph = build_graph(snapshot, Filters())
+        node = next(n for n in graph.nodes if n.id == INTERNET_ID)
+
+        self.assertEqual(node.sublabel, "")
+        self.assertEqual(node.meta["wan_tone"], "")
+
+    def test_drawio_and_preview_show_wan_details(self):
+        graph = build_graph(demo_snapshot(), Filters())
+        xml = emit_drawio(graph)
+        svg = emit_svg(graph)
+
+        self.assertIn("203.0.113.42", xml)
+        self.assertIn("#16a34a", xml)
+        self.assertIn("203.0.113.42", svg)
 
 
 if __name__ == "__main__":

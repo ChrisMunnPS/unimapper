@@ -17,6 +17,13 @@ from app.models import Edge, Graph, Node, Port
 
 DRAWIO_VERSION = "32.8.0"
 
+# Light fills for the Internet cloud, keyed by WAN health tone.
+_WAN_STYLES = {
+    "ok": ("#f0fdf4", "#16a34a"),
+    "warn": ("#fffbeb", "#d97706"),
+    "error": ("#fef2f2", "#dc2626"),
+}
+
 
 def emit_drawio(graph: Graph, diagram_name: str | None = None) -> str:
     width = max(850, int(round(graph.width or 850)))
@@ -484,7 +491,12 @@ def _edge_extras(kind: str) -> str:
 def _label_html(node: Node) -> str:
     name = html.escape(node.label or "")
     if node.kind == "internet":
-        return f"<b>{name}</b>"
+        if not node.sublabel:
+            return f"<b>{name}</b>"
+        return (
+            f"<b>{name}</b><br>"
+            f'<font style="font-size:9px;color:#475569">{html.escape(node.sublabel)}</font>'
+        )
     if node.sublabel:
         # Light text on the dark chassis, dark text on light cards.
         sub = "#cbd5e1" if node.kind in ("switch", "pdu", "nvr") else "#475569"
@@ -500,7 +512,31 @@ def _label_html(node: Node) -> str:
 def _tooltip(node: Node) -> str:
     meta = node.meta or {}
     if node.kind == "internet":
-        return "WAN edge"
+        bits = ["WAN edge"]
+        if meta.get("wan_status"):
+            bits.append(f"status={meta['wan_status']}")
+        if meta.get("wan_ip"):
+            bits.append(f"ip={meta['wan_ip']}")
+        if meta.get("wan_isp"):
+            bits.append(meta["wan_isp"])
+        if meta.get("wan_latency") is not None:
+            bits.append(f"latency={round(float(meta['wan_latency']))} ms")
+        if meta.get("wan_down") is not None or meta.get("wan_up") is not None:
+            down = meta.get("wan_down")
+            up = meta.get("wan_up")
+            bits.append(
+                "throughput="
+                + " / ".join(
+                    part
+                    for part in (
+                        f"down {round(float(down))}" if down is not None else "",
+                        f"up {round(float(up))}" if up is not None else "",
+                    )
+                    if part
+                )
+                + " Mbps"
+            )
+        return " · ".join(bits)
     if node.kind == "client":
         if meta.get("aggregate"):
             names = ", ".join(meta.get("names") or [])
@@ -599,8 +635,9 @@ def _node_style(node: Node) -> str:
     if node.kind == "client":
         return "whiteSpace=wrap;html=1;align=center;verticalAlign=middle;rounded=1;fillColor=#f8fafc;strokeColor=#94a3b8;fontColor=#0f172a;fontSize=9;"
     if node.kind == "internet":
+        fill, stroke = _WAN_STYLES.get((node.meta or {}).get("wan_tone", ""), ("#eef2ff", "#6366f1"))
         return (
-            "shape=cloud;whiteSpace=wrap;html=1;fillColor=#eef2ff;strokeColor=#6366f1;"
+            f"shape=cloud;whiteSpace=wrap;html=1;fillColor={fill};strokeColor={stroke};"
             "fontColor=#0f172a;fontSize=11;"
         )
     if node.kind == "unmanaged":

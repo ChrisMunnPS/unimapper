@@ -11,6 +11,8 @@ All notable changes to UniMapper are documented here. The format follows
 - A **WAN health** panel in the sidebar shows the controller's WAN status, ISP,
   public address, latency, throughput and uptime. It merges the `www` and `wan`
   health items into one record and hides rows the controller did not report.
+- The diagram's **Internet** node now carries the WAN address and latency, and
+  its cloud is tinted by the WAN health state (green, amber or red).
 - Apache-2.0 license, `NOTICE` and `pyproject.toml` project metadata.
 - GitHub Actions CI: unit tests, `compileall`, JavaScript syntax check and a
   Docker build on every push and pull request.
@@ -18,6 +20,8 @@ All notable changes to UniMapper are documented here. The format follows
 
 ### Fixed
 
+- Printing the in-app site report now forces dark text and light table rules, so
+  a dark-themed session no longer prints pale text on white paper.
 - Wireless signal strengths are normalised to negative dBm, so controllers that
   report the magnitude (for example `51`) no longer produce labels that mix
   `51 dBm` with `-53 dBm`.

@@ -759,7 +759,7 @@ body.report-open .canvas-head { display: none; }
 
 @media print {
   @page { size: A4 landscape; margin: 12mm; }
-  body.report-open { background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body.report-open { background: #fff; color: #0f172a; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body.report-open .topbar,
   body.report-open .sidebar,
   body.report-open .report-bar,
@@ -773,6 +773,28 @@ body.report-open .canvas-head { display: none; }
     overflow: visible;
     min-height: 0;
     background: #fff;
+    /* Printing uses a white sheet; reset the theme tokens so text, rules and
+       table headers stay dark regardless of the on-screen dark theme. */
+    color-scheme: light;
+    color: #0f172a;
+    --ink: #0f172a;
+    --muted: #475569;
+    --line: #cbd5e1;
+    --line-strong: #94a3b8;
+    --panel: #ffffff;
+    --panel-2: #f1f5f9;
+    --pill: #f1f5f9;
+    --accent: #0b5fff;
+    --accent-soft: rgba(11, 95, 255, .12);
+    --ok: #15803d;
+    --ok-bg: #dcfce7;
+    --ok-ink: #166534;
+    --warn: #b45309;
+    --warn-bg: #fef3c7;
+    --warn-ink: #92400e;
+    --danger: #b91c1c;
+    --danger-bg: #fee2e2;
+    --danger-ink: #991b1b;
   }
   body.report-open .report-cover {
     padding: 16mm 0 12mm;

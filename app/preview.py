@@ -34,6 +34,11 @@ def _palette(theme: str) -> dict:
                 else ("#f8fafc", "#94a3b8", ' stroke-dasharray="5 4"')
             ),
             "internet": (("#1e1b4b", "#818cf8", "") if dark else ("#eef2ff", "#6366f1", "")),
+        "wan_tone": {
+            "ok": (("#14351f", "#4ade80") if dark else ("#f0fdf4", "#16a34a")),
+            "warn": (("#3a2a0a", "#fbbf24") if dark else ("#fffbeb", "#d97706")),
+            "error": (("#3a1414", "#f87171") if dark else ("#fef2f2", "#dc2626")),
+        },
             "other": (("#1e293b", "#475569", "") if dark else ("#f1f5f9", "#94a3b8", "")),
         },
         "label": "#e2e8f0" if dark else "#0f172a",
@@ -209,6 +214,10 @@ def _node_svg(node: Node, palette: dict) -> str:
     x, y, w, h = node.x, node.y, node.width, node.height
     fill, stroke, dash = palette["nodes"].get(node.kind, palette["nodes"]["other"])
     icon = node.meta.get("icon")
+    if node.kind == "internet":
+        tone = palette["nodes"]["wan_tone"].get(node.meta.get("wan_tone", ""))
+        if tone:
+            fill, stroke = tone
 
     parts: list[str] = []
     if node.kind == "ap":
@@ -268,7 +277,7 @@ def _node_svg(node: Node, palette: dict) -> str:
     card = node.kind in ("client", "unmanaged")
     label_fill, sub_fill, size = palette["label"], palette["sublabel"], 11
     if node.kind == "internet":
-        label_y = y + h / 2 + 4
+        label_y = y + h / 2 + (0 if node.sublabel else 4)
     elif inside:
         label_y = y + 13
         label_fill = palette["gateway_label"] if node.kind == "gateway" else palette["inside_label"]
@@ -282,8 +291,8 @@ def _node_svg(node: Node, palette: dict) -> str:
         f'<text x="{x + w / 2:.1f}" y="{label_y:.1f}" font-size="{size}" font-weight="600" '
         f'fill="{label_fill}" text-anchor="middle">{html.escape(node.label)}</text>'
     )
-    if node.sublabel and node.kind != "internet":
-        sub_y = label_y + 11 if inside else (label_y + 9 if card else label_y + 12)
+    if node.sublabel:
+        sub_y = label_y + 11 if inside or node.kind == "internet" else (label_y + 9 if card else label_y + 12)
         parts.append(
             f'<text x="{x + w / 2:.1f}" y="{sub_y:.1f}" font-size="8" fill="{sub_fill}" '
             f'text-anchor="middle">{html.escape(node.sublabel)}</text>'

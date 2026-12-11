@@ -8,7 +8,7 @@ from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from typing import Iterable, Optional
 
-from app import catalog, panels
+from app import catalog, health, panels
 from app.models import Device, Edge, Graph, Node, Port, Snapshot
 
 INTERNET_ID = "n:internet"
@@ -260,12 +260,28 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
 
     gateways = [n for n in nodes.values() if n.kind == "gateway"]
     if gateways:
+        wan = health.wan_summary(snapshot)
+        wan_bits: list[str] = []
+        if wan.get("ip"):
+            wan_bits.append(str(wan["ip"]))
+        if wan.get("latency") is not None:
+            wan_bits.append(f"{round(float(wan['latency']))} ms")
         nodes[INTERNET_ID] = Node(
             id=INTERNET_ID,
             kind="internet",
             label="Internet",
+            sublabel=" · ".join(wan_bits),
             width=panels.INTERNET_WIDTH,
             height=panels.INTERNET_HEIGHT,
+            meta={
+                "wan_tone": wan.get("tone", ""),
+                "wan_status": wan.get("status", ""),
+                "wan_ip": wan.get("ip", ""),
+                "wan_isp": wan.get("isp", ""),
+                "wan_latency": wan.get("latency"),
+                "wan_down": wan.get("down"),
+                "wan_up": wan.get("up"),
+            },
         )
         for gw in gateways:
             edges.append(

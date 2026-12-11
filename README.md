@@ -60,7 +60,7 @@ UNIFI_USERNAME=unimapper
 UNIFI_PASSWORD=...
 ```
 
-If the account has 2FA enabled, the UI asks for a code and keeps the resulting session cookie (encrypted at rest). For unattended refresh you can set `UNIFI_TOTP_SECRET`; treat that as a shared secret and prefer Docker secrets in production.
+If the account has 2FA enabled, the UI asks for a code and keeps the resulting session cookie (encrypted at rest). Enter the **6-digit** code from your authenticator; a display like `123 456` (3+3) is exactly six digits, and the space or dash is ignored. For unattended refresh you can set `UNIFI_TOTP_SECRET`; treat that as a shared secret and prefer Docker secrets in production.
 
 **`apikey`** creates a key under **Network → Settings → Control Plane → Integrations**. UniMapper first tries the private `/proxy/network/api/...` endpoints with `X-API-KEY`; on firmware that accepts the key there, you get the same port/uplink/LLDP/PoE detail as `local` without storing a password. If the key is rejected, it falls back to the official integration API, which may be inventory-only, and shows a warning.
 

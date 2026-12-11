@@ -119,6 +119,7 @@ class LegacyClient(ControllerClient):
         return LoginResult("failed", last_error or "Login failed.")
 
     async def submit_totp(self, code: str) -> LoginResult:
+        code = totp.normalise(code)
         if not self._pending:
             return LoginResult("failed", "No login is in progress. Start again with username and password.")
         username, password = self._pending

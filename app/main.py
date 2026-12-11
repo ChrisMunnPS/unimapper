@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from app import __version__, auth, drawio, icons, layout, preview, report, topology, versions
+from app import __version__, auth, drawio, icons, layout, preview, report, topology, totp, versions
 from app import graph as graph_mod
 from app.config import Settings, get_settings
 from app.controllers.base import AuthRequired, ControllerError, ControllerStatus
@@ -607,7 +607,13 @@ async def submit_totp(request: Request, body: TotpBody, _user: auth.User = Depen
     if not isinstance(controller, LegacyClient):
         raise HTTPException(status_code=400, detail="Login is only used when AUTH_MODE=local.")
     throttle, key = _auth_throttle(request)
-    result = await controller.submit_totp(body.code.strip())
+    code = totp.normalise(body.code)
+    if not 6 <= len(code) <= 8:
+        raise HTTPException(
+            status_code=400,
+            detail="Enter the 6-digit code from your authenticator app.",
+        )
+    result = await controller.submit_totp(code)
     if result.status == "ok":
         throttle.reset(key)
         request.app.state.cache.clear()

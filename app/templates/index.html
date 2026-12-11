@@ -218,7 +218,8 @@
       </label>
       <label id="totpRow" class="field hidden">
         <span>2FA code</span>
-        <input id="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="8">
+        <input id="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="123 456">
+        <small class="hint">6 digits from your authenticator; spaces and dashes are ignored.</small>
       </label>
       <p id="loginError" class="error"></p>
       <div class="dialog-actions">

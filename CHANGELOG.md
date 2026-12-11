@@ -13,6 +13,12 @@ All notable changes to UniMapper are documented here. The format follows
   Docker build on every push and pull request.
 - Weekly Dependabot updates for pip, GitHub Actions and the Docker base image.
 
+### Fixed
+
+- 2FA codes are normalised to ASCII digits, so authenticator displays such as
+  `123 456` or `123-456` are accepted instead of being sent with separators. The
+  controller sign-in field now shows the expected 6-digit format.
+
 ### Changed
 
 - `SECURITY.md` now lists the 0.9.x line as the supported version.

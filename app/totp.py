@@ -9,6 +9,11 @@ import struct
 import time
 
 
+def normalise(code: str) -> str:
+    """Keep ASCII digits only, so authenticator spacing/dashes do not matter."""
+    return "".join(ch for ch in (code or "") if ch.isascii() and ch.isdigit())
+
+
 def totp_now(secret: str, digits: int = 6, period: int = 30) -> str:
     raw = (secret or "").replace(" ", "").replace("-", "").upper()
     if not raw:

@@ -1521,7 +1521,7 @@
       const endpoint = loginStage === "totp" ? "/api/auth/totp" : "/api/auth/login";
       const body =
         loginStage === "totp"
-          ? { code: $("totp").value.trim() }
+          ? { code: $("totp").value.replace(/\D/g, "") }
           : { username: $("username").value, password: $("password").value };
       const response = await api(endpoint, {
         method: "POST",

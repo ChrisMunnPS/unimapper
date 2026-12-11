@@ -1,6 +1,6 @@
 # Pinned for reproducible builds. Update deliberately and test the container.
 fastapi==0.165.2
-uvicorn[standard]==0.55.0
+uvicorn[standard]==0.56.0
 httpx==0.29.0
 pydantic==2.14.4
 pydantic-settings==2.16.4

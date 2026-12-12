@@ -6,6 +6,13 @@ All notable changes to UniMapper are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- `apikey` mode now explains that local Network API keys require UniFi OS 4.x
+  with UniFi Network 9.0.114 or newer. The README and `.env.example` also
+  distinguish local keys from Site Manager cloud keys, which do not authenticate
+  against a local console.
+
 ## [0.10.0] - 2026-12-12
 
 ### Added

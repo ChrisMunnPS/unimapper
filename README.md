@@ -50,6 +50,8 @@ Copy `.env.example` to `.env` and pick an auth mode.
 | `local` | Most installs | local user/password, optional TOTP | full: ports, uplinks, LLDP, PoE |
 | `apikey` | Automation / no 2FA | `X-API-KEY` | full when the firmware accepts keys on the legacy API; inventory otherwise |
 
+Local API keys require a **UniFi OS 4.x console running UniFi Network 9.0.114 or newer**. Older consoles (for example UniFi OS 3.0.2) have no Integrations screen and reject every key with `401 Unauthorized`; use `local` mode there, or update the console first. A key created at [unifi.ui.com](https://unifi.ui.com) → **Settings → API Keys** is a **Site Manager** cloud key and will not authenticate against a local console.
+
 **`local`** uses the private Network web API. That is the only place that reliably exposes `port_table`, `uplink`, `lldp_table` and PoE. A dedicated **read-only local admin** is recommended.
 
 ```env
@@ -63,7 +65,7 @@ UNIFI_PASSWORD=...
 
 If the account has 2FA enabled, the UI asks for a code and keeps the resulting session cookie (encrypted at rest). Enter the **6-digit** code from your authenticator; a display like `123 456` (3+3) is exactly six digits, and the space or dash is ignored. For unattended refresh you can set `UNIFI_TOTP_SECRET`; treat that as a shared secret and prefer Docker secrets in production.
 
-**`apikey`** creates a key under **Network → Settings → Control Plane → Integrations**. UniMapper first tries the private `/proxy/network/api/...` endpoints with `X-API-KEY`; on firmware that accepts the key there, you get the same port/uplink/LLDP/PoE detail as `local` without storing a password. If the key is rejected, it falls back to the official integration API, which may be inventory-only, and shows a warning.
+**`apikey`** creates a key under **Network → Settings → Control Plane → Integrations**. The console must run **UniFi OS 4.x with UniFi Network 9.0.114 or newer**; older consoles have no Integrations screen and return `401` for every key. UniMapper first tries the private `/proxy/network/api/...` endpoints with `X-API-KEY`; on firmware that accepts the key there, you get the same port/uplink/LLDP/PoE detail as `local` without storing a password. If the key is rejected, it falls back to the official integration API, which may be inventory-only, and shows a warning.
 
 ```env
 AUTH_MODE=apikey

@@ -54,7 +54,10 @@ class IntegrationClient(ControllerClient):
         except httpx.HTTPError as exc:
             raise ControllerError(f"GET {path} failed: {exc}") from exc
         if response.status_code == 401:
-            raise ControllerError("The API key was rejected.")
+            raise ControllerError(
+                "The API key was rejected. Check that it is a local Network key "
+                "(UniFi OS 4.x with Network 9.0.114 or newer)."
+            )
         if response.status_code >= 400:
             raise ControllerError(f"GET {path} returned HTTP {response.status_code}.")
         return response.json()

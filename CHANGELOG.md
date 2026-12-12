@@ -6,6 +6,8 @@ All notable changes to UniMapper are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-12
+
 ### Added
 
 - **Multiple controllers and sites.** A `controllers.json` in `DATA_DIR` defines
@@ -43,7 +45,7 @@ All notable changes to UniMapper are documented here. The format follows
 - Saved diagram versions are scoped by controller as well as site. Existing
   versions are assigned to the default controller on first start, so they stay
   visible after upgrading.
-- `SECURITY.md` now lists the 0.9.x line as the supported version.
+- `SECURITY.md` now lists the 0.10.x line as the supported version.
 
 ## [0.9.0] - 2026-12-10
 

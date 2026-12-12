@@ -7,8 +7,8 @@ release cadence, treat `main` and the newest tag as supported.
 
 | Version | Supported |
 |---|---|
-| 0.9.x | Yes |
-| 0.4.x - 0.8.x | No |
+| 0.10.x | Yes |
+| 0.4.x - 0.9.x | No |
 | 0.1.x - 0.3.x | No |
 
 ## Reporting a vulnerability

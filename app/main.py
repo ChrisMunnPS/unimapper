@@ -25,6 +25,7 @@ from app.config import Settings, get_settings
 from app.controllers.base import AuthRequired, ControllerError, ControllerStatus
 from app.controllers.factory import build_controller
 from app.controllers.legacy import LegacyClient
+from app.controllers.registry import ControllerConfigError, ControllerRegistry, load_controllers
 from app.models import Snapshot
 from app.store import Store
 
@@ -35,22 +36,32 @@ templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
 
 class SnapshotCache:
+    """Snapshots keyed by (controller id, site id)."""
+
     def __init__(self, ttl: float) -> None:
         self.ttl = max(1.0, float(ttl))
-        self.value: Snapshot | None = None
-        self.at = 0.0
+        self._items: dict[tuple[str, str], tuple[Snapshot, float]] = {}
         self.lock = asyncio.Lock()
 
-    def fresh(self) -> bool:
-        return self.value is not None and (time.monotonic() - self.at) < self.ttl
+    def get(self, key: tuple[str, str]) -> Snapshot | None:
+        item = self._items.get(key)
+        if item is None:
+            return None
+        snapshot, at = item
+        if (time.monotonic() - at) >= self.ttl:
+            self._items.pop(key, None)
+            return None
+        return snapshot
 
-    def store(self, snapshot: Snapshot) -> None:
-        self.value = snapshot
-        self.at = time.monotonic()
+    def store(self, key: tuple[str, str], snapshot: Snapshot) -> None:
+        self._items[key] = (snapshot, time.monotonic())
+
+    def clear_controller(self, controller_id: str) -> None:
+        for key in [key for key in self._items if key[0] == controller_id]:
+            self._items.pop(key, None)
 
     def clear(self) -> None:
-        self.value = None
-        self.at = 0.0
+        self._items.clear()
 
 
 class AuthThrottle:
@@ -206,11 +217,20 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     store = Store(settings.data_dir, settings.secret_key)
     store.prune_sessions(time.time())
-    controller = build_controller(settings, store)
+    controllers, default_controller = load_controllers(settings)
+    registry = ControllerRegistry(settings, store, controllers, default_controller)
+    store.backfill_version_controller(default_controller)
     app.state.settings = settings
     app.state.store = store
-    app.state.controller = controller
+    app.state.registry = registry
     app.state.cache = SnapshotCache(settings.snapshot_ttl)
+    for config in controllers:
+        logger.info(
+            "Controller %s (%s) mode=%s",
+            config.id,
+            config.name,
+            config.auth_mode,
+        )
     app.state.auth_throttle = AuthThrottle()
     app.state.app_login_throttle = AuthThrottle()
     app.state.icon_pack = icons.IconPack(
@@ -243,7 +263,7 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        await controller.close()
+        await registry.close()
         store.close()
 
 
@@ -331,6 +351,8 @@ class VersionBody(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     note: str = Field("", max_length=500)
     xml: str = Field(min_length=1)
+    controller: str = Field("", max_length=64)
+    site: str = Field("", max_length=128)
     clients: Literal["all", "wired", "none"] = "wired"
     hide_offline: bool = True
     unmanaged: bool = True
@@ -360,6 +382,8 @@ class DiagramParams:
         collapse_ports: str = Query("", max_length=4000),
         legend: bool = Query(True),
         theme: str = Query("light", pattern="^(light|dark)$"),
+        controller: str = Query("", max_length=64),
+        site: str = Query("", max_length=128),
     ) -> None:
         self.filters = graph_mod.Filters(
             clients=clients,
@@ -376,23 +400,62 @@ class DiagramParams:
             legend=legend,
         )
         self.theme = theme
+        self.controller = controller
+        self.site = site
         self.force = False
 
 
-async def _get_snapshot(request: Request, force: bool = False) -> Snapshot:
+class ScopeParams:
+    """Controller + site selection shared by every snapshot-backed endpoint."""
+
+    def __init__(
+        self,
+        controller: str = Query("", max_length=64),
+        site: str = Query("", max_length=128),
+    ) -> None:
+        self.controller = controller
+        self.site = site
+
+
+def _scope(request: Request, controller: str | None, site: str | None) -> tuple[str, str]:
+    registry: ControllerRegistry = request.app.state.registry
+    config = registry.config(controller)
+    return config.id, (site or config.site or "").strip()
+
+
+async def _get_snapshot(
+    request: Request,
+    controller: str | None = None,
+    site: str | None = None,
+    force: bool = False,
+) -> Snapshot:
+    registry: ControllerRegistry = request.app.state.registry
+    try:
+        controller_id, site_id = _scope(request, controller, site)
+    except ControllerConfigError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    key = (controller_id, site_id)
     cache: SnapshotCache = request.app.state.cache
-    if cache.fresh() and not force:
-        return cache.value  # type: ignore[return-value]
+    cached = cache.get(key)
+    if cached is not None and not force:
+        return cached
     async with cache.lock:
-        if cache.fresh() and not force:
-            return cache.value  # type: ignore[return-value]
+        cached = cache.get(key)
+        if cached is not None and not force:
+            return cached
         try:
-            snapshot = await request.app.state.controller.snapshot()
+            client = registry.client(controller_id)
+            snapshot = await client.snapshot(site_id or None)
         except AuthRequired as exc:
             raise HTTPException(status_code=401, detail="auth_required") from exc
+        except ControllerConfigError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ControllerError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
-        cache.store(snapshot)
+        if force:
+            cache.clear_controller(controller_id)
+        cache.store(key, snapshot)
+        cache.store((controller_id, snapshot.site), snapshot)
         return snapshot
 
 
@@ -532,22 +595,37 @@ async def app_logout(request: Request, user: auth.User = Depends(require_user)):
 
 
 @app.get("/api/status")
-async def status(request: Request, user: auth.User = Depends(require_user)):
+async def status(
+    request: Request,
+    controller: str = Query("", max_length=64),
+    site: str = Query("", max_length=128),
+    user: auth.User = Depends(require_user),
+):
     settings: Settings = request.app.state.settings
-    controller = request.app.state.controller
+    registry: ControllerRegistry = request.app.state.registry
+    client = None
     try:
-        state: ControllerStatus = await controller.status()
+        config = registry.config(controller)
+    except ControllerConfigError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    try:
+        client = registry.client(config.id)
+        state: ControllerStatus = await client.status()
     except Exception as exc:  # status must never take the UI down
-        state = ControllerStatus(mode=settings.auth_mode, authenticated=False, detail=str(exc))
+        state = ControllerStatus(
+            mode=config.auth_mode, authenticated=False, detail=str(exc)
+        )
     return {
         "app": settings.app_name,
         "version": __version__,
         "mode": state.mode,
         "authenticated": state.authenticated,
         "auth_required": not state.authenticated and state.mode == "local",
-        "can_login": isinstance(controller, LegacyClient),
-        "site": state.site,
+        "can_login": isinstance(client, LegacyClient),
+        "site": site or config.site or state.site,
         "controller": state.controller,
+        "controller_id": config.id,
+        "controller_name": config.name,
         "detail": state.detail,
         "drawio_url": settings.drawio_url,
         "embed": settings.drawio_embed,
@@ -562,15 +640,62 @@ async def status(request: Request, user: auth.User = Depends(require_user)):
     }
 
 
+@app.get("/api/controllers")
+async def controllers(request: Request, _user: auth.User = Depends(require_user)):
+    registry: ControllerRegistry = request.app.state.registry
+    return registry.public()
+
+
+@app.get("/api/sites")
+async def controller_sites(
+    request: Request,
+    controller: str = Query("", max_length=64),
+    _user: auth.User = Depends(require_user),
+):
+    registry: ControllerRegistry = request.app.state.registry
+    try:
+        config = registry.config(controller)
+        client = registry.client(config.id)
+        infos = await client.sites()
+    except AuthRequired as exc:
+        raise HTTPException(status_code=401, detail="auth_required") from exc
+    except ControllerConfigError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ControllerError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    allowed = {item.lower() for item in config.sites}
+    if allowed:
+        infos = [
+            info
+            for info in infos
+            if info.id.lower() in allowed or info.name.lower() in allowed
+        ]
+    wanted = (config.site or "").strip().lower()
+    default_id = ""
+    if wanted:
+        for info in infos:
+            if wanted in (info.id.lower(), info.name.lower()):
+                default_id = info.id
+                break
+    if not default_id:
+        default_id = infos[0].id if infos else (config.site or "")
+    return {
+        "controller": config.id,
+        "default": default_id,
+        "sites": [{"id": info.id, "name": info.name} for info in infos],
+    }
+
+
 @app.get("/api/topology")
 async def filter_topology(
     request: Request,
     vlan: Optional[int] = Query(None, ge=1, le=4094),
     hide_offline: bool = Query(True),
+    scope: ScopeParams = Depends(),
     _user: auth.User = Depends(require_user),
 ):
     """Device/port inventory for the interactive filter picker."""
-    snapshot = await _get_snapshot(request)
+    snapshot = await _get_snapshot(request, scope.controller, scope.site)
     return topology.filter_options(snapshot, vlan=vlan, hide_offline=hide_offline)
 
 
@@ -588,24 +713,44 @@ def _auth_throttle(request: Request) -> tuple[AuthThrottle, str]:
 
 
 @app.post("/api/auth/login")
-async def login(request: Request, body: LoginBody, _user: auth.User = Depends(require_csrf)):
-    controller = request.app.state.controller
-    if not isinstance(controller, LegacyClient):
+async def login(
+    request: Request,
+    body: LoginBody,
+    controller: str = Query("", max_length=64),
+    _user: auth.User = Depends(require_csrf),
+):
+    registry: ControllerRegistry = request.app.state.registry
+    try:
+        config = registry.config(controller)
+        client = registry.client(config.id)
+    except ControllerConfigError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if not isinstance(client, LegacyClient):
         raise HTTPException(status_code=400, detail="Login is only used when AUTH_MODE=local.")
     throttle, key = _auth_throttle(request)
-    result = await controller.login(body.username, body.password)
+    result = await client.login(body.username, body.password)
     if result.status == "ok":
         throttle.reset(key)
-        request.app.state.cache.clear()
+        request.app.state.cache.clear_controller(config.id)
     elif result.status == "failed":
         throttle.fail(key)
     return {"status": result.status, "message": result.message}
 
 
 @app.post("/api/auth/totp")
-async def submit_totp(request: Request, body: TotpBody, _user: auth.User = Depends(require_csrf)):
-    controller = request.app.state.controller
-    if not isinstance(controller, LegacyClient):
+async def submit_totp(
+    request: Request,
+    body: TotpBody,
+    controller: str = Query("", max_length=64),
+    _user: auth.User = Depends(require_csrf),
+):
+    registry: ControllerRegistry = request.app.state.registry
+    try:
+        config = registry.config(controller)
+        client = registry.client(config.id)
+    except ControllerConfigError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    if not isinstance(client, LegacyClient):
         raise HTTPException(status_code=400, detail="Login is only used when AUTH_MODE=local.")
     throttle, key = _auth_throttle(request)
     code = totp.normalise(body.code)
@@ -614,10 +759,10 @@ async def submit_totp(request: Request, body: TotpBody, _user: auth.User = Depen
             status_code=400,
             detail="Enter the 6-digit code from your authenticator app.",
         )
-    result = await controller.submit_totp(code)
+    result = await client.submit_totp(code)
     if result.status == "ok":
         throttle.reset(key)
-        request.app.state.cache.clear()
+        request.app.state.cache.clear_controller(config.id)
     elif result.status == "failed":
         throttle.fail(key)
     return {"status": result.status, "message": result.message}
@@ -630,7 +775,7 @@ async def diagram(
     refresh: bool = Query(False),
     _user: auth.User = Depends(require_user),
 ):
-    snapshot = await _get_snapshot(request, force=refresh)
+    snapshot = await _get_snapshot(request, params.controller, params.site, force=refresh)
     graph, xml = _render(request, snapshot, params)
     return {
         "xml": xml,
@@ -653,7 +798,7 @@ async def download(
     refresh: bool = Query(False),
     _user: auth.User = Depends(require_user),
 ):
-    snapshot = await _get_snapshot(request, force=refresh)
+    snapshot = await _get_snapshot(request, params.controller, params.site, force=refresh)
     _graph, xml = _render(request, snapshot, params)
     filename = _filename(snapshot.site_name or snapshot.site)
     return Response(
@@ -670,7 +815,7 @@ async def preview_svg(
     refresh: bool = Query(False),
     _user: auth.User = Depends(require_user),
 ):
-    snapshot = await _get_snapshot(request, force=refresh)
+    snapshot = await _get_snapshot(request, params.controller, params.site, force=refresh)
     graph, _xml = _render(request, snapshot, params)
     return Response(
         content=preview.emit_svg(graph, theme=params.theme),
@@ -683,9 +828,10 @@ async def preview_svg(
 async def site_report(
     request: Request,
     refresh: bool = Query(False),
+    scope: ScopeParams = Depends(),
     _user: auth.User = Depends(require_user),
 ):
-    snapshot = await _get_snapshot(request, force=refresh)
+    snapshot = await _get_snapshot(request, scope.controller, scope.site, force=refresh)
     return report.build_report(snapshot)
 
 
@@ -693,9 +839,10 @@ async def site_report(
 async def site_report_markdown(
     request: Request,
     refresh: bool = Query(False),
+    scope: ScopeParams = Depends(),
     _user: auth.User = Depends(require_user),
 ):
-    snapshot = await _get_snapshot(request, force=refresh)
+    snapshot = await _get_snapshot(request, scope.controller, scope.site, force=refresh)
     return Response(
         content=report.to_markdown(report.build_report(snapshot)),
         media_type="text/markdown; charset=utf-8",
@@ -709,9 +856,10 @@ async def site_report_markdown(
 async def site_report_html(
     request: Request,
     refresh: bool = Query(False),
+    scope: ScopeParams = Depends(),
     _user: auth.User = Depends(require_user),
 ):
-    snapshot = await _get_snapshot(request, force=refresh)
+    snapshot = await _get_snapshot(request, scope.controller, scope.site, force=refresh)
     return Response(
         content=report.to_html(report.build_report(snapshot)),
         media_type="text/html; charset=utf-8",
@@ -857,9 +1005,13 @@ def _summary(row: dict) -> dict:
     return data
 
 
-async def _snapshot_optional(request: Request) -> Optional[Snapshot]:
+async def _snapshot_optional(
+    request: Request,
+    controller: str | None = None,
+    site: str | None = None,
+) -> Optional[Snapshot]:
     try:
-        return await _get_snapshot(request)
+        return await _get_snapshot(request, controller, site)
     except HTTPException:
         return None
 
@@ -868,12 +1020,15 @@ async def _snapshot_optional(request: Request) -> Optional[Snapshot]:
 async def list_versions(
     request: Request,
     params: DiagramParams = Depends(),
-    site: str = Query("", max_length=128),
     user: auth.User = Depends(require_user),
 ):
-    snapshot = await _snapshot_optional(request)
-    effective_site = snapshot.site if snapshot else (site.strip() or None)
-    rows = request.app.state.store.list_versions(effective_site)
+    try:
+        controller_id, requested_site = _scope(request, params.controller, params.site)
+    except ControllerConfigError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    snapshot = await _snapshot_optional(request, controller_id, requested_site)
+    effective_site = snapshot.site if snapshot else (requested_site or None)
+    rows = request.app.state.store.list_versions(effective_site, controller=controller_id)
     current_scope = versions.scope_key(params.filters)
     current_revision = versions.snapshot_revision(snapshot) if snapshot else None
     items = versions.annotate([_summary(row) for row in rows], current_scope, current_revision)
@@ -905,11 +1060,13 @@ async def save_version(
     if not name:
         raise HTTPException(status_code=400, detail="Give the saved diagram a name.")
     note = "".join(ch for ch in (body.note or "") if ch.isprintable()).strip()[:500]
-    snapshot = await _get_snapshot(request)
+    controller_id, _site = _scope(request, body.controller, body.site)
+    snapshot = await _get_snapshot(request, controller_id, body.site)
     filters = _filters_from_version(body)
     scope = versions.scope_key(filters)
     record = {
         "id": secrets.token_hex(16),
+        "controller": controller_id,
         "site": snapshot.site,
         "site_name": snapshot.site_name,
         "scope": scope,
@@ -925,7 +1082,10 @@ async def save_version(
     }
     saved = request.app.state.store.save_version(record)
     pruned = request.app.state.store.prune_versions(
-        snapshot.site, scope, settings.version_retention
+        snapshot.site,
+        scope,
+        settings.version_retention,
+        controller=controller_id,
     )
     return {"version": _summary(saved), "pruned": pruned}
 

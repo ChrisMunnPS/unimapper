@@ -50,9 +50,21 @@
         <h2>Source</h2>
         <dl class="meta">
           <dt>Mode</dt><dd id="modeValue">-</dd>
-          <dt>Site</dt><dd id="siteValue">-</dd>
-          <dt>Controller</dt><dd id="controllerValue" class="mono">-</dd>
         </dl>
+        <label id="controllerField" class="field hidden">
+          <span>Controller</span>
+          <select id="controllerSelect" class="filter"></select>
+        </label>
+        <label id="siteField" class="field">
+          <span>Site</span>
+          <select id="siteSelect" class="filter" disabled>
+            <option value="">Loading…</option>
+          </select>
+        </label>
+        <dl class="meta">
+          <dt>Address</dt><dd id="controllerValue" class="mono">-</dd>
+        </dl>
+        <p id="sourceHint" class="hint hidden"></p>
         <p id="authHint" class="hint hidden">Session expired or not signed in.
           <button id="signInBtn" class="link" type="button">Sign in</button>
         </p>

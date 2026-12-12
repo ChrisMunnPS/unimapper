@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from app import catalog
-from app.controllers.base import ControllerClient, ControllerStatus
+from app.controllers.base import ControllerClient, ControllerStatus, SiteInfo
 from app.models import (
     Client,
     Device,
@@ -503,10 +503,36 @@ def demo_snapshot() -> Snapshot:
     )
 
 
+def demo_branch_snapshot() -> Snapshot:
+    """A smaller second demo site, so the site picker has something to show."""
+    snapshot = demo_snapshot()
+    keep = {UDM, SW_A, AP1, AP2}
+    snapshot.devices = [dev for dev in snapshot.devices if dev.mac in keep]
+    snapshot.clients = [
+        client
+        for client in snapshot.clients
+        if (client.wired and client.switch_mac in keep)
+        or (not client.wired and client.ap_mac in keep)
+    ]
+    snapshot.site = "branch"
+    snapshot.site_name = "Branch (Demo)"
+    snapshot.warnings = ["Demo branch dataset - no controller was contacted."]
+    return snapshot
+
+
 class DemoClient(ControllerClient):
     mode = "demo"
 
-    async def snapshot(self) -> Snapshot:
+    async def sites(self) -> list[SiteInfo]:
+        return [
+            SiteInfo(id="default", name="Default (Demo)", kind="demo"),
+            SiteInfo(id="branch", name="Branch (Demo)", kind="demo"),
+        ]
+
+    async def snapshot(self, site: str | None = None) -> Snapshot:
+        wanted = (site or "").strip().lower()
+        if wanted in ("branch", "branch (demo)"):
+            return demo_branch_snapshot()
         return demo_snapshot()
 
     async def status(self) -> ControllerStatus:

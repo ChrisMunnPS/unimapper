@@ -13,7 +13,12 @@ import httpx
 
 from app import __version__, collect
 from app.config import Settings
-from app.controllers.base import ControllerClient, ControllerError, ControllerStatus
+from app.controllers.base import (
+    ControllerClient,
+    ControllerError,
+    ControllerStatus,
+    SiteInfo,
+)
 from app.models import Network, Snapshot
 
 
@@ -27,6 +32,7 @@ class IntegrationClient(ControllerClient):
         if not settings.unifi_api_key:
             raise ValueError("UNIFI_API_KEY is required when AUTH_MODE=apikey.")
         self.site_pref = settings.unifi_site or "default"
+        self._sites: list[SiteInfo] | None = None
         self._client = httpx.AsyncClient(
             verify=not settings.allow_insecure_tls,
             follow_redirects=True,
@@ -91,13 +97,8 @@ class IntegrationClient(ControllerClient):
                 return None
         return None
 
-    async def _legacy_snapshot(self) -> Snapshot | None:
-        sites_payload = await self._legacy_get("/api/self/sites")
-        sites = sites_payload.get("data") if isinstance(sites_payload, dict) else None
-        site = _pick_site(sites or [], self.site_pref)
-        if not site:
-            return None
-        site_id = str(site.get("name") or "default")
+    async def _legacy_snapshot(self, info: SiteInfo) -> Snapshot | None:
+        site_id = info.id
         payloads = await asyncio.gather(
             self._legacy_get(f"/api/s/{site_id}/stat/device"),
             self._legacy_get(f"/api/s/{site_id}/stat/sta"),
@@ -148,8 +149,8 @@ class IntegrationClient(ControllerClient):
         elif not any(dev.uplink and dev.uplink.parent_mac for dev in devices):
             warnings.append("No uplink data was returned; topology links may be missing.")
         return collect.build_snapshot(
-            site=site_id,
-            site_name=str(site.get("desc") or site.get("name") or self.site_pref),
+            site=info.id,
+            site_name=info.name or info.id,
             devices=devices,
             clients=clients,
             networks=networks,
@@ -161,15 +162,79 @@ class IntegrationClient(ControllerClient):
             warnings=warnings,
         )
 
-    async def snapshot(self) -> Snapshot:
-        legacy = await self._legacy_snapshot()
-        if legacy is not None:
-            return legacy
-        sites = await self._list("/sites")
-        site = _pick_site(sites, self.site_pref)
-        if not site:
+    async def _official_sites(self) -> list[SiteInfo]:
+        try:
+            rows = await self._list("/sites")
+        except ControllerError:
+            return []
+        infos: list[SiteInfo] = []
+        for row in rows:
+            site_id = str(row.get("id") or row.get("name") or "").strip()
+            if not site_id:
+                continue
+            infos.append(
+                SiteInfo(
+                    id=site_id,
+                    name=str(row.get("name") or site_id),
+                    kind="integration",
+                )
+            )
+        return infos
+
+    async def sites(self) -> list[SiteInfo]:
+        if self._sites is not None:
+            return self._sites
+        try:
+            payload = await self._legacy_get("/api/self/sites")
+        except ControllerError:
+            payload = None
+        rows = payload.get("data") if isinstance(payload, dict) else None
+        if rows:
+            self._sites = [
+                SiteInfo(
+                    id=str(row.get("name")),
+                    name=str(row.get("desc") or row.get("name")),
+                    kind="legacy",
+                )
+                for row in rows
+                if row.get("name")
+            ]
+        else:
+            self._sites = await self._official_sites()
+        return self._sites
+
+    async def _resolve_site(self, site: str | None) -> SiteInfo:
+        infos = await self.sites()
+        if not infos:
             raise ControllerError("No sites are visible to this API key.")
-        site_id = str(site.get("id") or site.get("name") or "")
+        wanted = (site or self.site_pref or "").strip().lower()
+        if wanted:
+            for info in infos:
+                if wanted in (info.id.lower(), info.name.lower()):
+                    return info
+        return infos[0]
+
+    async def snapshot(self, site: str | None = None) -> Snapshot:
+        info = await self._resolve_site(site)
+        if info.kind != "integration":
+            legacy = await self._legacy_snapshot(info)
+            if legacy is not None:
+                return legacy
+            match = next(
+                (
+                    candidate
+                    for candidate in await self._official_sites()
+                    if candidate.id.lower() == info.id.lower()
+                    or candidate.name.lower() == info.name.lower()
+                ),
+                None,
+            )
+            if match is None:
+                raise ControllerError(
+                    f"The controller did not return topology for site {info.name!r}."
+                )
+            info = match
+        site_id = info.id
         devices_raw = await self._list(f"/sites/{site_id}/devices")
         clients_raw = await self._list(f"/sites/{site_id}/clients")
         devices = [collect.device_from_integration(raw) for raw in devices_raw]
@@ -221,8 +286,8 @@ class IntegrationClient(ControllerClient):
                 "Use AUTH_MODE=local for full port-level topology."
             )
         return collect.build_snapshot(
-            site=str(site.get("name") or site_id),
-            site_name=str(site.get("name") or self.site_pref),
+            site=info.id,
+            site_name=info.name or info.id,
             devices=devices,
             clients=clients,
             networks=networks,
@@ -244,13 +309,3 @@ class IntegrationClient(ControllerClient):
 
     async def close(self) -> None:
         await self._client.aclose()
-
-
-def _pick_site(sites: list[dict], preferred: str):
-    if not sites:
-        return None
-    wanted = (preferred or "").lower()
-    for site in sites:
-        if wanted and wanted in {str(site.get("name") or "").lower(), str(site.get("id") or "").lower()}:
-            return site
-    return sites[0]

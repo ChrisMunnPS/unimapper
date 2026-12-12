@@ -19,6 +19,8 @@ services:
       ICON_MAX_KB: ${ICON_MAX_KB:-2048}
       CONTROLLER_URL: ${CONTROLLER_URL:-}
       UNIFI_SITE: ${UNIFI_SITE:-default}
+      # Optional multi-controller file. Defaults to /data/controllers.json.
+      CONTROLLERS_FILE: ${CONTROLLERS_FILE:-}
       ALLOW_INSECURE_TLS: ${ALLOW_INSECURE_TLS:-false}
       UNIFI_API_KEY: ${UNIFI_API_KEY:-}
       UNIFI_USERNAME: ${UNIFI_USERNAME:-}

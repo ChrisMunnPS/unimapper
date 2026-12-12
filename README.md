@@ -72,6 +72,54 @@ ALLOW_INSECURE_TLS=true   # only for a self-signed console certificate
 UNIFI_API_KEY=...
 ```
 
+## Multiple controllers and sites
+
+A single `CONTROLLER_URL` keeps working exactly as before. To watch more than
+one console, or to switch between the sites on one console, create
+`DATA_DIR/controllers.json` (`/data/controllers.json` in Docker). The file is
+never committed; `controllers.example.json` shows the shape.
+
+```json
+{
+  "default": "home",
+  "controllers": [
+    {
+      "id": "home",
+      "name": "Home",
+      "url": "https://192.168.1.1",
+      "auth_mode": "apikey",
+      "api_key_env": "HOME_UNIFI_API_KEY",
+      "allow_insecure_tls": true
+    },
+    {
+      "id": "office",
+      "name": "Office",
+      "url": "https://10.0.0.1",
+      "auth_mode": "local",
+      "username_env": "OFFICE_UNIFI_USER",
+      "password_env": "OFFICE_UNIFI_PASS"
+    }
+  ]
+}
+```
+
+- `id` is the stable key used by saved versions and the API; `name` is what the
+  selector shows. Both are optional, but ids must be unique.
+- `auth_mode` is `demo`, `local` or `apikey`. If omitted, it is inferred from
+  whether credentials are present, then from the global `AUTH_MODE`.
+- Use `api_key_env`, `username_env`, `password_env` and `totp_secret_env` to
+  keep secrets in the environment. Inline fields also work.
+- `site` is the site to open first. Omit it to use the controller's first site.
+- `sites` is an optional allow-list of site ids/names to hide the rest.
+
+The sidebar then shows a **Controller** picker (when there is more than one) and
+a **Site** picker. Switching either reloads the diagram, saved versions, device
+filters and report for that scope. The selection is remembered per browser.
+Changing `controllers.json` needs an app restart.
+
+The `local` mode still supports the interactive UniFi username/password/TOTP
+login per controller; API-key controllers skip that dialog.
+
 ## Configuration
 
 | Variable | Default | Notes |
@@ -82,11 +130,12 @@ UNIFI_API_KEY=...
 | `SESSION_HOURS` | `12` | idle session lifetime |
 | `SESSION_MAX_DAYS` | `7` | absolute session lifetime |
 | `COOKIE_SECURE` | `auto` | `auto` sets `Secure` on HTTPS, or force `true`/`false` |
-| `VERSION_RETENTION` | `50` | saved versions kept per site + filter scope |
+| `VERSION_RETENTION` | `50` | saved versions kept per controller + site + filter scope |
 | `MAX_VERSION_MB` | `8` | maximum `.drawio` upload size |
 | `AUTH_MODE` | `demo` | `demo`, `local`, `apikey` |
 | `CONTROLLER_URL` | — | `https://host` (scheme optional) |
-| `UNIFI_SITE` | `default` | site name, description or id |
+| `UNIFI_SITE` | `default` | first site when `CONTROLLERS_FILE` is not used |
+| `CONTROLLERS_FILE` | `DATA_DIR/controllers.json` | optional multi-controller file |
 | `ALLOW_INSECURE_TLS` | `false` | explicitly allow self-signed console certs |
 | `UNIFI_API_KEY` | — | apikey mode |
 | `UNIFI_USERNAME` / `UNIFI_PASSWORD` | — | local mode; enables silent re-login |
@@ -144,7 +193,7 @@ Saved versions keep the **edited draw.io XML** plus the filters and the topology
 - **Upload edited .drawio** imports a file you edited in diagrams.net (8 MB limit by default). DTDs and entity declarations are rejected.
 - **Load / Download / Delete** act on individual versions; viewers can load and download but not change anything.
 - Each row shows **Latest**, **Up to date** or **Topology changed**. "Topology changed" means the controller's devices, ports or clients differ from when that version was saved.
-- Versions are trimmed per site + filter scope to `VERSION_RETENTION`, so saving often does not grow the database without bound.
+- Versions are trimmed per controller + site + filter scope to `VERSION_RETENTION`, so saving often does not grow the database without bound.
 
 `APP_AUTH=off` skips the app login and is only sensible on a trusted loopback. Set `APP_AUTH=local` (the default) whenever more than one person can reach the port.
 
@@ -249,7 +298,7 @@ app/
   models.py          Device/Port/Client/Graph types
   collect.py         raw UniFi payload normalisation
   report.py          support handover report (HTML, Markdown, JSON data)
-  controllers/       demo, local (legacy + TOTP), apikey (integration)
+  controllers/       demo, local (legacy + TOTP), apikey (integration), registry
   graph.py           topology build + filters + focus
   layout.py          deterministic layered tree layout
   drawio.py          .drawio XML emitter (port panels, anchors, styles)
@@ -282,6 +331,8 @@ tests/
 | `GET /api/versions/{id}.drawio` | download a version |
 | `DELETE /api/versions/{id}` | delete a version (editor/admin) |
 | `GET /api/status` | mode, auth state, site, controller, current user |
+| `GET /api/controllers` | configured controllers (never includes secrets) |
+| `GET /api/sites` | sites visible to the selected controller |
 | `GET /api/topology` | devices, ports and per-port client counts for the filter picker |
 | `POST /api/auth/login` | controller `{username,password}` → `ok` or `totp_required` |
 | `POST /api/auth/totp` | `{code}` to finish a 2FA controller login |
@@ -293,7 +344,7 @@ tests/
 | `GET /api/report.md` | Markdown report download |
 | `GET /api/health` | liveness |
 
-Diagram query parameters: `clients=all|wired|none`, `labels=ports|speeds|none`, `ports_on_devices`, `hide_offline`, `unmanaged`, `max_clients`, `vlan`, `focus`, `exclude_devices`, `hide_ports`, `collapse_ports`, `legend`, `refresh`, `theme=light|dark` (preview only).
+Diagram query parameters: `controller`, `site`, `clients=all|wired|none`, `labels=ports|speeds|none`, `ports_on_devices`, `hide_offline`, `unmanaged`, `max_clients`, `vlan`, `focus`, `exclude_devices`, `hide_ports`, `collapse_ports`, `legend`, `refresh`, `theme=light|dark` (preview only).
 
 ## Tests
 
@@ -306,7 +357,7 @@ The core pipeline (normalisation, graph/filters/focus, layout, XML and SVG) is d
 ## Known limitations / next steps
 
 - The legacy API is undocumented and can change between releases; keep the adapter isolated.
-- One controller and one site per instance.
+- Controller clients are created lazily and the `controllers.json` file is read at startup; restart after editing it.
 - One physical page per diagram. VLAN/WLAN/client pages and building groups are next.
 - Layout is a tidy tree; redundant links are drawn but do not influence ranking. ELK is a drop-in upgrade behind `layout.py`.
 - Diagram edits are saved as **versions** in SQLite when you use **Save current diagram** or **Upload edited .drawio**. Edits that are only in the browser are still lost when the tab closes, so save before you leave.

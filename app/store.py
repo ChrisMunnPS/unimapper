@@ -85,6 +85,7 @@ class Store:
             """
             create table if not exists diagram_versions (
                 id text primary key,
+                controller text not null default '',
                 site text not null,
                 site_name text not null default '',
                 scope text not null,
@@ -100,11 +101,25 @@ class Store:
             )
             """
         )
+        columns = {
+            row["name"]
+            for row in self._conn.execute("pragma table_info(diagram_versions)").fetchall()
+        }
+        if "controller" not in columns:
+            # Databases created before multi-controller support get an empty
+            # controller; the app backfills it with the default controller.
+            self._conn.execute(
+                "alter table diagram_versions add column controller text not null default ''"
+            )
         self._conn.execute(
             "create index if not exists diagram_versions_site on diagram_versions(site, created_at desc)"
         )
         self._conn.execute(
             "create index if not exists diagram_versions_scope on diagram_versions(site, scope, created_at desc)"
+        )
+        self._conn.execute(
+            "create index if not exists diagram_versions_controller "
+            "on diagram_versions(controller, site, created_at desc)"
         )
         self._conn.commit()
         _restrict(db_path)
@@ -323,6 +338,7 @@ class Store:
     def save_version(self, record: dict) -> dict:
         columns = (
             "id",
+            "controller",
             "site",
             "site_name",
             "scope",
@@ -336,11 +352,15 @@ class Store:
             "created_by",
             "created_by_name",
         )
+        values = tuple(
+            (record.get(column) or "") if column == "controller" else record.get(column)
+            for column in columns
+        )
         with self._lock:
             self._conn.execute(
                 f"insert into diagram_versions({', '.join(columns)}) "
                 f"values({', '.join('?' for _ in columns)})",
-                tuple(record.get(column) for column in columns),
+                values,
             )
             self._conn.commit()
         summary = self.get_version(record["id"])
@@ -348,20 +368,43 @@ class Store:
             summary.pop("xml", None)
         return summary or {}
 
-    def list_versions(self, site: Optional[str] = None, limit: int = 200) -> list[dict]:
+    def list_versions(
+        self,
+        site: Optional[str] = None,
+        limit: int = 200,
+        controller: Optional[str] = None,
+    ) -> list[dict]:
         query = (
-            "select id, site, site_name, scope, scope_label, name, note, revision, "
+            "select id, controller, site, site_name, scope, scope_label, name, note, revision, "
             "topology_at, created_at, created_by, created_by_name, length(xml) as size "
             "from diagram_versions"
         )
-        params: tuple = ()
+        clauses: list[str] = []
+        params: list = []
+        if controller:
+            clauses.append("controller = ?")
+            params.append(controller)
         if site:
-            query += " where site = ?"
-            params = (site,)
+            clauses.append("site = ?")
+            params.append(site)
+        if clauses:
+            query += " where " + " and ".join(clauses)
         query += " order by created_at desc limit ?"
         with self._lock:
             rows = self._conn.execute(query, (*params, max(1, int(limit)))).fetchall()
         return [dict(row) for row in rows]
+
+    def backfill_version_controller(self, controller: str) -> int:
+        """Assign pre-multi-controller versions to the default controller."""
+        if not controller:
+            return 0
+        with self._lock:
+            cursor = self._conn.execute(
+                "update diagram_versions set controller = ? where controller = ''",
+                (controller,),
+            )
+            self._conn.commit()
+        return cursor.rowcount
 
     def get_version(self, version_id: str) -> Optional[dict]:
         with self._lock:
@@ -380,14 +423,25 @@ class Store:
             self._conn.commit()
         return cursor.rowcount > 0
 
-    def prune_versions(self, site: str, scope: str, keep: int) -> int:
+    def prune_versions(
+        self,
+        site: str,
+        scope: str,
+        keep: int,
+        controller: Optional[str] = None,
+    ) -> int:
         if keep <= 0:
             return 0
+        clauses = ["site = ?", "scope = ?"]
+        params: list = [site, scope]
+        if controller:
+            clauses.append("controller = ?")
+            params.append(controller)
         with self._lock:
             stale = self._conn.execute(
-                "select id from diagram_versions where site = ? and scope = ? "
+                f"select id from diagram_versions where {' and '.join(clauses)} "
                 "order by created_at desc limit -1 offset ?",
-                (site, scope, keep),
+                (*params, keep),
             ).fetchall()
             if not stale:
                 return 0

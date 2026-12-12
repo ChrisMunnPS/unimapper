@@ -16,6 +16,10 @@
   let requestSeq = 0;
   let session = null;
   let lastSiteName = "";
+  let controllers = [];
+  let selectedController = "";
+  let sites = [];
+  let selectedSite = "";
   let currentRevision = null;
   let currentScopeLabel = "";
   let viewingVersion = null;
@@ -33,6 +37,18 @@
     $("labels").options[0].textContent = onCards
       ? "Speed + PoE (ports on cards)"
       : "Port + speed + PoE";
+  }
+
+  function scopeParams() {
+    const params = new URLSearchParams();
+    if (selectedController) params.set("controller", selectedController);
+    if (selectedSite) params.set("site", selectedSite);
+    return params;
+  }
+
+  function withScope(params) {
+    for (const [key, value] of scopeParams()) params.set(key, value);
+    return params;
   }
 
   function filterParams(extra = {}) {
@@ -57,6 +73,7 @@
     });
     const vlan = $("vlan").value.trim();
     if (vlan) params.set("vlan", vlan);
+    withScope(params);
     for (const [key, value] of Object.entries(extra)) params.set(key, value);
     return params;
   }
@@ -64,6 +81,8 @@
   function versionFields() {
     const vlan = $("vlan").value.trim();
     return {
+      controller: selectedController,
+      site: selectedSite,
       clients: $("clients").value,
       labels: $("labels").value,
       max_clients: Number($("maxClients").value || 60),
@@ -276,7 +295,7 @@
     const params = new URLSearchParams({ hide_offline: String($("hideOffline").checked) });
     const vlan = $("vlan").value.trim();
     if (vlan) params.set("vlan", vlan);
-    return params;
+    return withScope(params);
   }
 
   async function loadTopology() {
@@ -496,6 +515,8 @@
 
   async function enterApp() {
     renderAccount();
+    await loadControllers();
+    await loadSites();
     const status = await refreshStatus();
     if (!status) return;
     if (status.auth_required) {
@@ -1088,7 +1109,11 @@
     $("reportView").classList.remove("hidden");
     document.body.classList.add("report-open");
     try {
-      const response = await api(force ? "/api/report?refresh=1" : "/api/report");
+      const params = scopeParams();
+      $("reportHtml").href = `/api/report.html?${params.toString()}`;
+      $("reportMd").href = `/api/report.md?${params.toString()}`;
+      if (force) params.set("refresh", "1");
+      const response = await api(`/api/report?${params.toString()}`);
       if (!response.ok) throw new Error(await errorDetail(response, "Could not build the report."));
       renderReport(await response.json());
     } catch (error) {
@@ -1107,13 +1132,158 @@
 
   // -- diagram ---------------------------------------------------------
 
+  function remember(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch (_error) {
+      /* storage can be unavailable in private windows */
+    }
+  }
+
+  function remembered(key) {
+    try {
+      return localStorage.getItem(key) || "";
+    } catch (_error) {
+      return "";
+    }
+  }
+
+  function renderControllerOptions() {
+    const select = $("controllerSelect");
+    select.replaceChildren();
+    for (const controller of controllers) {
+      const option = document.createElement("option");
+      option.value = controller.id;
+      option.textContent = controller.name;
+      select.appendChild(option);
+    }
+    if (selectedController) select.value = selectedController;
+    const many = controllers.length > 1;
+    $("controllerField").classList.toggle("hidden", !many);
+    select.disabled = !many;
+  }
+
+  function renderSiteOptions() {
+    const select = $("siteSelect");
+    select.replaceChildren();
+    if (!sites.length) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = selectedController ? "No sites" : "—";
+      select.appendChild(option);
+      select.disabled = true;
+      return;
+    }
+    for (const site of sites) {
+      const option = document.createElement("option");
+      option.value = site.id;
+      option.textContent = site.name;
+      select.appendChild(option);
+    }
+    select.disabled = false;
+    if (selectedSite) select.value = selectedSite;
+  }
+
+  async function loadControllers() {
+    try {
+      const response = await api("/api/controllers");
+      if (response.status === 401) return false;
+      if (!response.ok) throw new Error(await errorDetail(response, "Could not load controllers."));
+      const data = await response.json();
+      controllers = data.controllers || [];
+      const rememberedId = remembered("unimapper.controller");
+      selectedController =
+        controllers.find((item) => item.id === rememberedId)?.id ||
+        data.default ||
+        controllers[0]?.id ||
+        "";
+      renderControllerOptions();
+      return true;
+    } catch (error) {
+      controllers = [];
+      $("sourceHint").textContent = error.message || String(error);
+      $("sourceHint").classList.remove("hidden");
+      return false;
+    }
+  }
+
+  async function loadSites() {
+    if (!selectedController) {
+      sites = [];
+      selectedSite = "";
+      renderSiteOptions();
+      return false;
+    }
+    try {
+      const response = await api(`/api/sites?controller=${encodeURIComponent(selectedController)}`);
+      if (response.status === 401) {
+        const data = await response.clone().json().catch(() => ({}));
+        sites = [];
+        selectedSite = "";
+        renderSiteOptions();
+        if (data.detail === "auth_required") openLogin();
+        return false;
+      }
+      if (!response.ok) throw new Error(await errorDetail(response, "Could not load sites."));
+      const data = await response.json();
+      sites = data.sites || [];
+      const rememberedSite = remembered(`unimapper.site.${selectedController}`);
+      const known = (value) => sites.some((item) => item.id === value);
+      selectedSite = [rememberedSite, data.default, sites[0]?.id || ""].find(known) || "";
+      renderSiteOptions();
+      $("sourceHint").classList.add("hidden");
+      return Boolean(selectedSite);
+    } catch (error) {
+      sites = [];
+      selectedSite = "";
+      renderSiteOptions();
+      $("sourceHint").textContent = error.message || String(error);
+      $("sourceHint").classList.remove("hidden");
+      return false;
+    }
+  }
+
+  function resetScopeState() {
+    lastXml = null;
+    viewingVersion = null;
+    currentRevision = null;
+    lastSiteName = "";
+    excludedDevices.clear();
+    portModes.clear();
+    topologyData = null;
+    renderViewing();
+    updateSaveState();
+    renderDeviceFilters();
+  }
+
+  async function switchController() {
+    selectedController = $("controllerSelect").value;
+    remember("unimapper.controller", selectedController);
+    resetScopeState();
+    await loadSites();
+    await refreshStatus();
+    await loadDiagram(false);
+    await loadVersions();
+    await loadTopology();
+  }
+
+  async function switchSite() {
+    selectedSite = $("siteSelect").value;
+    remember(`unimapper.site.${selectedController}`, selectedSite);
+    resetScopeState();
+    await refreshStatus();
+    if (!$("reportView").classList.contains("hidden")) await openReport(false);
+    else await loadDiagram(false);
+    await loadVersions();
+    await loadTopology();
+  }
+
   async function refreshStatus() {
     try {
-      const response = await api("/api/status");
+      const response = await api(`/api/status?${scopeParams().toString()}`);
       if (!response.ok) return null;
       const data = await response.json();
       $("modeValue").textContent = data.mode || "—";
-      $("siteValue").textContent = data.site || "—";
       $("controllerValue").textContent = data.controller || "—";
       const pill = $("statusPill");
       if (data.authenticated) {
@@ -1569,7 +1739,7 @@
         loginStage === "totp"
           ? { code: $("totp").value.replace(/\D/g, "") }
           : { username: $("username").value, password: $("password").value };
-      const response = await api(endpoint, {
+      const response = await api(`${endpoint}?${scopeParams().toString()}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -1586,9 +1756,11 @@
       if (data.status !== "ok") throw new Error(data.message || "Sign-in failed.");
       closeLogin();
       $("password").value = "";
+      await loadSites();
       await refreshStatus();
       await loadDiagram(true);
       await loadVersions();
+      await loadTopology();
     } catch (error) {
       $("loginError").textContent = error.message || String(error);
     } finally {
@@ -1621,12 +1793,15 @@
     $("reportBack").addEventListener("click", closeReport);
     $("reportPrint").addEventListener("click", () => window.print());
     $("refreshBtn").addEventListener("click", async () => {
+      await loadSites();
       await refreshStatus();
       if (!$("reportView").classList.contains("hidden")) await openReport(true);
       else await loadDiagram(true);
       await loadVersions();
       await loadTopology();
     });
+    $("controllerSelect").addEventListener("change", switchController);
+    $("siteSelect").addEventListener("change", switchSite);
     $("downloadBtn").addEventListener("click", () => {
       // Keep any manual edits the embed has reported back to us.
       if (lastXml) {

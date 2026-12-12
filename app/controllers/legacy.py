@@ -15,7 +15,14 @@ import httpx
 
 from app import __version__, collect, totp
 from app.config import Settings
-from app.controllers.base import AuthRequired, ControllerClient, ControllerError, ControllerStatus, LoginResult
+from app.controllers.base import (
+    AuthRequired,
+    ControllerClient,
+    ControllerError,
+    ControllerStatus,
+    LoginResult,
+    SiteInfo,
+)
 from app.models import Snapshot
 from app.store import Store
 
@@ -174,11 +181,28 @@ class LegacyClient(ControllerClient):
         except ValueError:
             return {}
 
+    async def sites(self) -> list[SiteInfo]:
+        data = (await self._get("/api/self/sites")).get("data") or []
+        infos: list[SiteInfo] = []
+        for site in data:
+            site_id = str(site.get("name") or "").strip()
+            if not site_id:
+                continue
+            infos.append(
+                SiteInfo(
+                    id=site_id,
+                    name=str(site.get("desc") or site_id),
+                    kind="legacy",
+                )
+            )
+        return infos
+
     async def _fetch_all(
         self,
+        site: str | None = None,
     ) -> tuple[list, list, list, list, list, list, list, list, list, list, dict]:
         sites = (await self._get("/api/self/sites")).get("data") or []
-        site = _pick_site(sites, self.site_pref)
+        site = _pick_site(sites, site or self.site_pref)
         if not site:
             raise ControllerError("No sites are visible to this account.")
         site_id = site.get("name") or "default"
@@ -200,16 +224,16 @@ class LegacyClient(ControllerClient):
         ]
         return (*data, site)
 
-    async def snapshot(self) -> Snapshot:
+    async def snapshot(self, site: str | None = None) -> Snapshot:
         try:
-            return await self._snapshot()
+            return await self._snapshot(site)
         except AuthRequired:
             # Expired cookie: clear and retry once (silently when credentials are configured).
             self._client.cookies.clear()
             await self._ensure_session()
-            return await self._snapshot()
+            return await self._snapshot(site)
 
-    async def _snapshot(self) -> Snapshot:
+    async def _snapshot(self, site: str | None = None) -> Snapshot:
         await self._ensure_session()
         (
             devices_raw,
@@ -223,7 +247,7 @@ class LegacyClient(ControllerClient):
             health_raw,
             portconf_raw,
             site,
-        ) = await self._fetch_all()
+        ) = await self._fetch_all(site)
         networks = collect.networks_from_legacy(networks_raw)
         net_by_id = {net.id: net for net in networks}
         portconf_names = collect.portconf_names_from_legacy(portconf_raw)

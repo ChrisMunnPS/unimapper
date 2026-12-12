@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     session_hours: int = 12
     session_max_days: int = 7
     cookie_secure: str = "auto"  # auto | true | false
-    version_retention: int = 50  # versions kept per site + filter scope
+    version_retention: int = 50  # per controller + site + filter scope
     max_version_mb: int = 8
 
     # UniFi controller authentication: demo | local | apikey
@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     unifi_username: str = ""
     unifi_password: str = ""
     unifi_totp_secret: str = ""
+    # Optional multi-controller file. Empty means DATA_DIR/controllers.json.
+    controllers_file: str = ""
 
     # Download + SVG preview is the safe default: no topology leaves the host.
     # Set DRAWIO_EMBED=true with a local (or explicitly trusted) editor to edit
@@ -63,6 +65,11 @@ class Settings(BaseSettings):
 
     def resolved_icons_dir(self) -> Path:
         return Path(self.icons_dir) if self.icons_dir else Path(self.data_dir) / "icons"
+
+    def resolved_controllers_file(self) -> Path:
+        if (self.controllers_file or "").strip():
+            return Path(self.controllers_file)
+        return Path(self.data_dir) / "controllers.json"
 
 
 @lru_cache(maxsize=1)

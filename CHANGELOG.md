@@ -8,6 +8,12 @@ All notable changes to UniMapper are documented here. The format follows
 
 ### Added
 
+- **Multiple controllers and sites.** A `controllers.json` in `DATA_DIR` defines
+  any number of controllers, each with its own auth mode, credentials and site
+  allow-list. The sidebar has a controller picker and a site picker, and the
+  diagram, WAN panel, report, device filters and saved versions all follow the
+  selection. `controllers.example.json` documents the file; the single
+  `CONTROLLER_URL` setup keeps working unchanged.
 - A **WAN health** panel in the sidebar shows the controller's WAN status, ISP,
   public address, latency, throughput and uptime. It merges the `www` and `wan`
   health items into one record and hides rows the controller did not report.
@@ -34,6 +40,9 @@ All notable changes to UniMapper are documented here. The format follows
 
 ### Changed
 
+- Saved diagram versions are scoped by controller as well as site. Existing
+  versions are assigned to the default controller on first start, so they stay
+  visible after upgrading.
 - `SECURITY.md` now lists the 0.9.x line as the supported version.
 
 ## [0.9.0] - 2026-12-10

@@ -1,0 +1,21 @@
+{
+  "default": "home",
+  "controllers": [
+    {
+      "id": "home",
+      "name": "Home",
+      "url": "https://192.168.1.1",
+      "auth_mode": "apikey",
+      "api_key_env": "HOME_UNIFI_API_KEY",
+      "allow_insecure_tls": true
+    },
+    {
+      "id": "office",
+      "name": "Office",
+      "url": "https://10.0.0.1",
+      "auth_mode": "local",
+      "username_env": "OFFICE_UNIFI_USER",
+      "password_env": "OFFICE_UNIFI_PASS"
+    }
+  ]
+}

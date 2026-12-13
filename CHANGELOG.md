@@ -6,6 +6,14 @@ All notable changes to UniMapper are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Icon matching now falls back to the device name, so product-named artwork
+  (for example `US-16-150W.png`, `U6-Pro.png`) resolves even when the
+  controller reports an internal model code.
+- Corrected the model catalog: `U7PG2` is the UAP-AC-Pro (not a Wi-Fi 7
+  model), and `UAP6MP` (U6 Pro) and `US16P150` (US-16-150W) are now mapped.
+
 ### Changed
 
 - `apikey` mode now explains that local Network API keys require UniFi OS 4.x

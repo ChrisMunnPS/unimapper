@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app import collect
+from app import collect, catalog
 from app.models import Network
 
 RAW_DEVICE = {
@@ -127,6 +127,20 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(negative.signal, -53)
         self.assertIsNone(missing.signal)
         self.assertEqual(integrated.signal, -47)
+
+
+class CatalogTests(unittest.TestCase):
+    def test_legacy_model_codes_map_to_product_names(self):
+        # U7PG2 is the UAP-AC-Pro, not a Wi-Fi 7 model; UAP6MP is the U6 Pro.
+        self.assertEqual(catalog.lookup("U7PG2")["name"], "UAP-AC-Pro")
+        self.assertEqual(catalog.lookup("UAP6MP")["name"], "U6 Pro")
+        self.assertEqual(catalog.lookup("US16P150")["name"], "US-16-150W")
+        self.assertEqual(catalog.family_for("US16P150"), "switch")
+
+    def test_unknown_model_keeps_its_code(self):
+        entry = catalog.lookup("UAP6MP-UNKNOWN", "uap")
+        self.assertEqual(entry["name"], "UAP6MP-UNKNOWN")
+        self.assertEqual(entry["family"], "ap")
 
 
 if __name__ == "__main__":

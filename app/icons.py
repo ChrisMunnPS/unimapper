@@ -139,6 +139,7 @@ class IconPack:
         candidates = [
             normalise(meta.get("model", "")),
             normalise(meta.get("model_name", "")),
+            normalise(node.label),
             normalise(node.kind),
             normalise(meta.get("family", "")),
         ]

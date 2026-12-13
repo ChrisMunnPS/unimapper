@@ -49,6 +49,19 @@ class IconPackTests(unittest.TestCase):
         self.assertEqual(pack.resolve(_node("ap", model="U6-Unknown")).name, "ap.svg")
         self.assertIsNone(pack.resolve(_node("nvr", model="UNVR")))
 
+    def test_resolves_device_name_when_model_is_unknown(self):
+        (self.dir / "US 16 PoE 150W.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
+        pack = icons.IconPack(self.dir)
+        node = Node(
+            id="n:switch",
+            kind="switch",
+            label="US 16 PoE 150W",
+            width=180.0,
+            height=46.0,
+            meta={"model": "US16P150", "model_name": "US16P150", "family": "switch"},
+        )
+        self.assertEqual(pack.resolve(node).name, "US 16 PoE 150W.png")
+
     def test_prefers_svg_over_raster_for_same_stem(self):
         (self.dir / "pdu.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
         (self.dir / "pdu.svg").write_text(SVG, encoding="utf-8")

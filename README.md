@@ -240,8 +240,11 @@ For each device UniMapper tries, in order:
 
 1. the **model code** (`U6LR`, `USW24POE`, `UDMPRO`),
 2. the **model name** (`UniFi6LongRange`, `UniFiSwitch24PoE`),
-3. the device **kind** (`gateway`, `switch`, `ap`, `pdu`, `nvr`, `other`),
-4. an explicit **family** label when the controller provides one.
+3. the **device name / product name** (`U6Pro`, `US-16-150W`, `UAP-AC-PRO`),
+4. the device **kind** (`gateway`, `switch`, `ap`, `pdu`, `nvr`, `other`),
+5. an explicit **family** label when the controller provides one.
+
+UniFi reports internal model codes for some hardware (for example `UAP6MP` is the U6 Pro and `U7PG2` is the UAP-AC-Pro); UniMapper maps the common ones to their product names so product-named artwork still matches. Renaming a device in UniFi also lets you target an icon by that name.
 
 So `switch.svg` acts as a fallback for every switch, while `USW24POE.svg` overrides it for that model. Clients are always drawn as compact cards and ignore artwork.
 

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import base64
 import html
 import math
 from collections import Counter
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Iterable
 
 from app import __version__, catalog
@@ -599,7 +601,48 @@ def _toc(
     return entries
 
 
-def build_report(snapshot: Snapshot) -> dict:
+def logo_src(value: str, max_bytes: int = 2 * 1024 * 1024) -> str:
+    """Turn a path or URL into something the report can embed.
+
+    Local files become data URIs so the HTML report stays self-contained. URLs
+    are passed through; if the file is missing or unsupported the report simply
+    renders without a logo.
+    """
+    text = (value or "").strip()
+    if not text:
+        return ""
+    if text.startswith("data:"):
+        return text
+    if text.startswith(("http://", "https://")):
+        return text
+    path = Path(text)
+    if not path.is_file():
+        return ""
+    try:
+        if path.stat().st_size > max_bytes:
+            return ""
+        payload = path.read_bytes()
+    except OSError:
+        return ""
+    mime = {
+        ".svg": "image/svg+xml",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+    }.get(path.suffix.lower())
+    if not mime:
+        return ""
+    encoded = base64.b64encode(payload).decode("ascii")
+    return f"data:{mime};base64,{encoded}"
+
+
+def build_report(snapshot: Snapshot, branding: dict[str, Any] | None = None) -> dict:
+    branding = branding or {}
+    company = str(branding.get("company") or "").strip()
+    prepared_by = str(branding.get("prepared_by") or "").strip()
+    logo = str(branding.get("logo") or "").strip()
     net_by_id = {network.id: network for network in snapshot.networks}
     net_by_vlan = {
         network.vlan: network
@@ -921,12 +964,14 @@ def build_report(snapshot: Snapshot) -> dict:
         "generated_at": snapshot.generated_at.isoformat(),
         "title": "Site handover report",
         "scope": "Whole site · diagram filters do not apply",
+        "company": company,
+        "prepared_by": prepared_by,
     }
 
     charts = _charts(snapshot, wired_clients, wireless_clients, firmware_updates)
     recommendations = _recommendations(findings)
     cover = {
-        "eyebrow": "UniMapper · site report",
+        "eyebrow": f"{company} · UniMapper site report" if company else "UniMapper · site report",
         "title": "Site handover report",
         "site": meta["site"],
         "subtitle": (
@@ -939,15 +984,19 @@ def build_report(snapshot: Snapshot) -> dict:
         "mode": meta["mode"],
         "version": meta["version"],
         "scope": meta["scope"],
+        "company": company,
+        "prepared_by": prepared_by,
+        "logo": logo,
         "confidential": (
             "Confidential: this document contains network configuration and "
             "client information. Share only with authorised recipients."
         ),
     }
 
-    return {
+    report_data = {
         "meta": meta,
         "cover": cover,
+        "branding": {"company": company, "prepared_by": prepared_by, "logo": logo},
         "score": score,
         "executive_summary": _executive_summary(
             snapshot, score, wired_clients, wireless_clients, firmware_updates
@@ -963,6 +1012,7 @@ def build_report(snapshot: Snapshot) -> dict:
         "sections": sections,
         "warnings": list(snapshot.warnings),
     }
+    return report_data
 
 
 def _md_cell(value: Any) -> str:
@@ -996,6 +1046,12 @@ def to_markdown(report: dict) -> str:
         f"- **Mode:** {meta['mode'] or '—'}",
         f"- **Scope:** {meta.get('scope') or 'Whole site'}",
         f"- **UniMapper:** {meta['version']}",
+    ]
+    if meta.get("company"):
+        lines.append(f"- **Company:** {meta['company']}")
+    if meta.get("prepared_by"):
+        lines.append(f"- **Prepared by:** {meta['prepared_by']}")
+    lines += [
         "",
         f"## Assessment — {score.get('value', '—')}/100 ({score.get('grade', '—')})",
         "",
@@ -1119,10 +1175,26 @@ def _html_chart(chart: dict) -> str:
     )
 
 
-def to_html(report: dict) -> str:
+def to_html(report: dict, nonce: str = "") -> str:
     meta = report["meta"]
     cover = report.get("cover", {})
     score = report.get("score", {})
+    style_nonce = f' nonce="{_e(nonce)}"' if nonce else ""
+    branding = report.get("branding", {})
+    company = str(branding.get("company") or "").strip()
+    prepared_by = str(branding.get("prepared_by") or "").strip()
+    logo = str(branding.get("logo") or "").strip()
+    logo_html = (
+        f'<img class="cover-logo" src="{_e(logo)}" alt="">' if logo else ""
+    )
+    prepared_html = (
+        f"<div><dt>Prepared by</dt><dd>{_e(prepared_by)}</dd></div>"
+        if prepared_by
+        else ""
+    )
+    footer_brand = " · ".join(
+        part for part in (company, prepared_by and f"Prepared by {prepared_by}") if part
+    )
     title = f"{cover.get('site') or meta['site']} — Site handover report"
     summary = "".join(
         '<div class="tile">'
@@ -1181,7 +1253,7 @@ def to_html(report: dict) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{_e(title)}</title>
-<style>
+<style{style_nonce}>
   :root {{ color-scheme: light; --accent: #0b5fff; --ink: #0f172a; --muted: #64748b;
           --line: #e2e8f0; --ok: #16a34a; --warn: #d97706; --error: #dc2626; }}
   @page {{ size: A4 landscape; margin: 12mm; }}
@@ -1197,6 +1269,8 @@ def to_html(report: dict) -> str:
   .cover-eyebrow {{ display: inline-block; padding: 5px 10px; border: 1px solid rgba(255,255,255,.38);
                    border-radius: 999px; font-size: 10px; font-weight: 800; letter-spacing: .14em;
                    text-transform: uppercase; }}
+  .cover-logo {{ display: block; max-height: 34px; max-width: 190px; margin-bottom: 14px;
+                object-fit: contain; }}
   .cover h1 {{ margin: 22px 0 2px; font-size: 46px; line-height: 1.05; letter-spacing: -.035em; }}
   .cover-title {{ margin: 0; font-size: 19px; font-weight: 600; color: #dbeafe; }}
   .cover-subtitle {{ margin: 6px 0 26px; color: #bfdbfe; font-size: 13px; }}
@@ -1322,6 +1396,7 @@ def to_html(report: dict) -> str:
 <body>
 <div class="page">
   <header class="cover">
+    {logo_html}
     <span class="cover-eyebrow">{_e(cover.get('eyebrow'))}</span>
     <h1>{_e(cover.get('site') or meta['site'])}</h1>
     <p class="cover-title">{_e(cover.get('title', 'Site handover report'))}</p>
@@ -1331,6 +1406,7 @@ def to_html(report: dict) -> str:
       <div><dt>Controller</dt><dd>{_e(cover.get('controller'))}</dd></div>
       <div><dt>Mode</dt><dd>{_e(cover.get('mode'))}</dd></div>
       <div><dt>UniMapper</dt><dd>{_e(cover.get('version'))}</dd></div>
+      {prepared_html}
     </dl>
     <p class="cover-confidential">{_e(cover.get('confidential'))}</p>
   </header>
@@ -1363,7 +1439,7 @@ def to_html(report: dict) -> str:
   {sections}
   {warnings}
   <footer>
-    <span>Generated by UniMapper {_e(meta['version'])} · {_e(meta['scope'])}</span>
+    <span>{_e(footer_brand + ' · ' if footer_brand else '')}Generated by UniMapper {_e(meta['version'])} · {_e(meta['scope'])}</span>
     <span>Verify configuration changes against the controller before relying on this report.</span>
   </footer>
 </div>

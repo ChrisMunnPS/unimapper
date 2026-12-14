@@ -10,7 +10,7 @@ The app ships with a demo site, so it runs before you connect anything. It has a
 
 [![CI](https://github.com/ChrisMunnPS/unimapper/actions/workflows/ci.yml/badge.svg)](https://github.com/ChrisMunnPS/unimapper/actions/workflows/ci.yml)
 ![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
-![version](https://img.shields.io/badge/version-0.10.0-16a34a)
+![version](https://img.shields.io/badge/version-0.11.0-16a34a)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 
 ## Quick start (demo)
@@ -134,6 +134,9 @@ login per controller; API-key controllers skip that dialog.
 | `COOKIE_SECURE` | `auto` | `auto` sets `Secure` on HTTPS, or force `true`/`false` |
 | `VERSION_RETENTION` | `50` | saved versions kept per controller + site + filter scope |
 | `MAX_VERSION_MB` | `8` | maximum `.drawio` upload size |
+| `REPORT_COMPANY` | — | company name on report covers, footers and handover packs |
+| `REPORT_PREPARED_BY` | — | “Prepared by” line on reports and handover packs |
+| `REPORT_LOGO` | — | path or URL to a logo embedded in reports (licence it yourself) |
 | `AUTH_MODE` | `demo` | `demo`, `local`, `apikey` |
 | `CONTROLLER_URL` | — | `https://host` (scheme optional) |
 | `UNIFI_SITE` | `default` | first site when `CONTROLLERS_FILE` is not used |
@@ -161,11 +164,16 @@ login per controller; API-key controllers skip that dialog.
 - **Devices & ports** — untick a device to hide it and its downstream subtree. For a busy switch port (a VM host, for example), set its clients to **Show**, **Collapse** (one summary card with a client count) or **Hide**. This keeps a rack of LXC containers from dominating the canvas. The picker also labels trunk, LAG, STP-blocked and disabled ports so you can spot the busy or unexpected ones before filtering.
 - **Focus** — keeps the path from the gateway to a device/client plus everything below it. Great for tracing one run.
 - **Legend** — the diagram carries a theme-aware key for link media, wireless/LLDP dashes, switch port states and port roles (trunk, access VLAN, LAG, STP blocked, disabled). Turn it off when you want a bare drawing.
+- **Redact** — masks IPv4 addresses, MAC addresses and client hostnames across the diagram itself, the on-screen report, SVG/PNG previews, downloads and the handover pack. Placeholders are stable in the view, so ports and links remain readable. Use it before screen-sharing, screenshots or sending a diagram to someone outside the operations team. The header shows a **Redacted view** badge while it is on.
 - **Theme** — the sun/moon button switches light/dark; the first visit follows the OS preference and the choice is stored in `localStorage`.
+- **Live** — off by default; choose 30 seconds, 1 minute or 5 minutes to refresh for a NOC display. The header shows the last update and the next refresh, pauses while the tab is hidden, and calls out devices that appeared, went offline, came back or disappeared since the previous tick. The choice is remembered per browser.
 
 Buttons:
 
+- **Test connection** — runs an in-app checklist for the selected controller: auth mode, session/API key, transport and TLS, visible sites, inventory counts, artwork and the next step. It never prints credentials.
 - **Download .drawio** — plain, uncompressed XML (diffable in git).
+- **Download handover pack** — one zip with the diagram, SVG preview, branded report (HTML + Markdown), inventory CSVs and a metadata JSON file.
+- **Share read-only link** — creates a stable, expiring link to a redacted snapshot with its own public page (see below).
 - **Export PNG from draw.io** — asks the embedded editor to export `xmlpng`.
 - **Refresh inventory** — bypasses the snapshot cache.
 
@@ -193,11 +201,35 @@ Saved versions keep the **edited draw.io XML** plus the filters and the topology
 
 - **Save current diagram** stores the live generated diagram, or the edited canvas when the embedded editor is connected.
 - **Upload edited .drawio** imports a file you edited in diagrams.net (8 MB limit by default). DTDs and entity declarations are rejected.
-- **Load / Download / Delete** act on individual versions; viewers can load and download but not change anything.
+- **Load / Download / Compare / Delete** act on individual versions; viewers can load and download but not change anything.
+- **Compare** shows what changed since a save: devices, clients, networks, SSIDs and health, grouped by kind. It compares against the current topology, or two saved versions against each other. Older saves made before change tracking are labelled instead of being guessed at.
 - Each row shows **Latest**, **Up to date** or **Topology changed**. "Topology changed" means the controller's devices, ports or clients differ from when that version was saved.
 - Versions are trimmed per controller + site + filter scope to `VERSION_RETENTION`, so saving often does not grow the database without bound.
 
 `APP_AUTH=off` skips the app login and is only sensible on a trusted loopback. Set `APP_AUTH=local` (the default) whenever more than one person can reach the port.
+
+## Read-only share links
+
+**Share read-only link** snapshots the current diagram and report into a bearer link under `/share/<token>`:
+
+- Anyone with the link can view the diagram and (optionally) the report **without an account**; no other UniMapper data is exposed.
+- Links expire after 1, 7, 30 or 90 days and can be revoked immediately from **Shared links**. Revoked or expired links return `410`.
+- **Hide IPs, MACs and client names** is on by default. The redacted copy replaces IPv4 addresses, MAC addresses and client hostnames with stable placeholders while keeping device names, models, uplinks, ports and VLANs readable. Turn it off only for recipients who are allowed to see the full inventory.
+- The public page offers **Download .drawio**, the branded report HTML and Markdown.
+- Tokens are signed with the store key; only a hash of the token signature is checked server-side and the database holds no plaintext bearer secret.
+
+## Handover pack
+
+**Download handover pack** builds a zip in memory (nothing is written to disk) containing:
+
+- `<site>-topology.drawio` — the editable diagram for the current filters.
+- `<site>-topology.svg` — a scalable preview.
+- `<site>-report.html` and `<site>-report.md` — the branded whole-site report.
+- `devices.csv`, `clients.csv`, `networks.csv`, `wlans.csv` — Excel-friendly UTF-8 inventories.
+- `metadata.json` — app version, controller, generation time, revision, counts and branding.
+- `README.txt` — contents and a short confidentiality reminder.
+
+Reports use `REPORT_COMPANY`, `REPORT_PREPARED_BY` and `REPORT_LOGO` when set; a local logo file is embedded as a data URI so the HTML stays self-contained.
 
 ## Site report
 
@@ -216,6 +248,8 @@ Saved versions keep the **edited draw.io XML** plus the filters and the topology
 
 **Print / PDF** uses your browser's print dialog with a dedicated cover page, print-specific chart sizing, repeating table headers and page-break rules. **Download HTML** produces a standalone, self-contained page, and **Download Markdown** gives you a diffable text version for tickets or wikis. All three routes require a signed-in session.
 
+Set `REPORT_COMPANY`, `REPORT_PREPARED_BY` and `REPORT_LOGO` to brand the cover and footer; the logo is embedded so the downloaded HTML stays self-contained.
+
 Legacy controllers are asked for `wlanconf`, `firewallrule`, `firewallgroup`, `firewallzone`, `firewallpolicy`, `stat/health` and `portconf`; a firmware that does not expose one of them simply leaves that section empty. Health metrics come from `stat/device` (`system-stats`, `temperatures`, `total_max_power`, `total_used_power`, `upgradable` and `upgrade_to_firmware`) and are shown only when the model reports them. The integration API is best-effort here, so use `AUTH_MODE=local` for complete Wi-Fi, firewall and health detail.
 
 ## What the diagram contains
@@ -224,7 +258,7 @@ Legacy controllers are asked for `wlanconf`, `firewallrule`, `firewallgroup`, `f
 - **Port-accurate switch panels**: one tick per port, coloured green (up), amber (PoE), purple (SFP/fiber), grey (down). Edges anchor to the actual port position.
 - **Switching detail on the ports**: trunks carry a blue cap, access ports show a VLAN colour band, LAG members carry a teal band, STP-blocked ports get a red outline and disabled ports are dashed/greyed. Uplink edges inside a LAG are thicker and teal; an STP-blocked uplink is dashed red.
 - Uplink labels with port, speed, PoE and LAG name; dashed blue for wireless mesh, dotted grey for LLDP.
-- Clients as small cards attached to their switch port or AP.
+- Clients as small cards attached to their switch port or AP. If two clients share a hostname (a VM and a physical box, or a stale controller record), each label gets a short IP or MAC suffix and a warning explains that they are separate MAC addresses.
 - A theme-aware legend for link media, wireless/LLDP dashes, port states and port roles (optional).
 - Device tooltips with model, firmware, MAC, load, temperature, PoE draw, update state, tags, port-role counts and online state.
 
@@ -270,6 +304,8 @@ UniMapper is designed as a **local-first** tool. It can read network inventory a
 - Local account passwords are PBKDF2-SHA256 (600,000 iterations); session tokens are stored only as SHA-256 hashes.
 - Mutations require a per-session CSRF token; cookies are `HttpOnly` and `SameSite=Lax`, and gain `Secure` on HTTPS.
 - Roles are enforced on the server, not just hidden in the UI: viewers cannot save or delete.
+- Read-only share links are bearer tokens: treat the URL as a secret, set the shortest useful expiry, and revoke links when a project ends. Redaction is on by default for a reason. The public page sets `noindex`, `no-store` and the same strict CSP as the app.
+- Handover packs and reports contain network and client information. Store and send them with the same care as a controller export.
 - Responses include a strict CSP, `nosniff`, `frame-ancestors 'self'`, no-referrer and a minimal permissions policy.
 - API responses are `Cache-Control: no-store`.
 - The UniFi controller cookie is stored server-side, encrypted; the app session cookie holds only a random token.
@@ -300,6 +336,11 @@ app/
   store.py           SQLite: encrypted sessions, local accounts, versions
   auth.py            password hashing, app sessions, roles
   versions.py        topology fingerprint, filter scope, XML validation
+  facts.py           compact topology facts + "what changed" diff
+  redact.py          masking for read-only share links
+  shares.py          signed share tokens and expiry state
+  preflight.py       connection checklist for the UI
+  handover.py        in-memory zip handover pack
   models.py          Device/Port/Client/Graph types
   collect.py         raw UniFi payload normalisation
   report.py          support handover report (HTML, Markdown, JSON data)
@@ -334,7 +375,18 @@ tests/
 | `POST /api/versions` | save a version (editor/admin) |
 | `GET /api/versions/{id}` | version metadata + XML |
 | `GET /api/versions/{id}.drawio` | download a version |
+| `GET /api/versions/{id}/diff` | what changed since a save (or `?against=<id>`) |
 | `DELETE /api/versions/{id}` | delete a version (editor/admin) |
+| `GET /api/preflight` | connection checklist for `controller` + `site` |
+| `GET /api/handover.zip` | diagram + SVG + report + CSV handover pack |
+| `GET /api/shares` | shared links for the current controller + site |
+| `POST /api/shares` | create a redacted, expiring read-only link (editor/admin) |
+| `DELETE /api/shares/{id}` | revoke a shared link (editor/admin) |
+| `GET /share/{token}` | public read-only page |
+| `GET /share/{token}.drawio` | public diagram download |
+| `GET /share/{token}/diagram.svg` | public SVG preview |
+| `GET /share/{token}/report.html` | public branded report page |
+| `GET /share/{token}/report.md` | public Markdown report |
 | `GET /api/status` | mode, auth state, site, controller, current user |
 | `GET /api/controllers` | configured controllers (never includes secrets) |
 | `GET /api/sites` | sites visible to the selected controller |
@@ -349,7 +401,7 @@ tests/
 | `GET /api/report.md` | Markdown report download |
 | `GET /api/health` | liveness |
 
-Diagram query parameters: `controller`, `site`, `clients=all|wired|none`, `labels=ports|speeds|none`, `ports_on_devices`, `hide_offline`, `unmanaged`, `max_clients`, `vlan`, `focus`, `exclude_devices`, `hide_ports`, `collapse_ports`, `legend`, `refresh`, `theme=light|dark` (preview only).
+Diagram query parameters: `controller`, `site`, `clients=all|wired|none`, `labels=ports|speeds|none`, `ports_on_devices`, `hide_offline`, `unmanaged`, `max_clients`, `vlan`, `focus`, `exclude_devices`, `hide_ports`, `collapse_ports`, `legend`, `redact=1`, `refresh`, `theme=light|dark` (preview only). Reports and the handover pack accept `redact=1` too, so a screenshot, PDF or zip can be produced without exposing addresses, MACs or client names.
 
 ## Tests
 
@@ -357,7 +409,7 @@ Diagram query parameters: `controller`, `site`, `clients=all|wired|none`, `label
 python -m unittest discover -s tests -v
 ```
 
-The core pipeline (normalisation, graph/filters/focus, layout, XML and SVG) is dependency-free and covered by these tests.
+The core pipeline (normalisation, graph/filters/focus, layout, XML and SVG) is dependency-free and covered by these tests, including drift diffing, redaction, share tokens, handover packs, branding and preflight assessment.
 
 ## Known limitations / next steps
 

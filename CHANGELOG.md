@@ -4,7 +4,35 @@ All notable changes to UniMapper are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.11.0] - 2026-12-13
+
+### Added
+
+- **Connection preflight.** **Test connection** runs a checklist for the selected
+  controller: auth mode, session or API key, HTTP/TLS transport, visible sites,
+  inventory counts, artwork and the next step. Failures include the exact remedy,
+  including the UniFi OS 4.x requirement for local API keys.
+- **Live / NOC mode.** Refresh the diagram every 30 seconds, 1 minute or 5
+  minutes. The header shows the last and next update, pauses while the tab is
+  hidden, and highlights devices that appeared, went offline, came back or
+  disappeared since the previous tick. The setting is remembered per browser.
+- **One-click handover pack.** A zip with the draw.io diagram, SVG preview,
+  branded report (HTML and Markdown), Excel-friendly device/client/network/Wi-Fi
+  CSVs, a metadata JSON file and a contents README.
+- **Shareable read-only links.** Create expiring, revocable `/share/<token>`
+  links with a public page, diagram download and optional report. IP addresses,
+  MAC addresses and client hostnames are redacted by default, with stable
+  placeholders that keep topology references readable.
+- **Version drift / "what changed".** Each save now records a compact fact
+  sheet. **Compare** shows devices, clients, networks, SSIDs and health changes
+  against the current topology or between two saves.
+- **Redaction for every export.** A **Redact IPs, MACs and client names**
+  toggle masks the live diagram, the on-screen report, SVG/PNG previews, the
+  `.drawio` download and the handover pack. Placeholders are stable within the
+  view, so ports and uplinks stay readable for screenshots and client demos.
+- **Report branding.** `REPORT_COMPANY`, `REPORT_PREPARED_BY` and `REPORT_LOGO`
+  add a company line, preparer and self-contained logo to report covers,
+  footers, handover packs and shared reports.
 
 ### Fixed
 
@@ -13,6 +41,11 @@ All notable changes to UniMapper are documented here. The format follows
   controller reports an internal model code.
 - Corrected the model catalog: `U7PG2` is the UAP-AC-Pro (not a Wi-Fi 7
   model), and `UAP6MP` (U6 Pro) and `US16P150` (US-16-150W) are now mapped.
+- Clients that reuse a hostname are now labelled with a short IP/MAC suffix
+  and raise a warning, so a stale controller record cannot look like a
+  duplicated device on the diagram.
+- The report HTML now uses the response CSP nonce for its inline styles, so it
+  can also be rendered in-page by the public share view.
 
 ### Changed
 
@@ -20,6 +53,8 @@ All notable changes to UniMapper are documented here. The format follows
   with UniFi Network 9.0.114 or newer. The README and `.env.example` also
   distinguish local keys from Site Manager cloud keys, which do not authenticate
   against a local console.
+- Report covers and handover packs use the configured branding when present;
+  otherwise they keep the previous UniMapper-only presentation.
 
 ## [0.10.0] - 2026-12-12
 

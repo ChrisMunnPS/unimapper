@@ -68,6 +68,7 @@
         <p id="authHint" class="hint hidden">Session expired or not signed in.
           <button id="signInBtn" class="link" type="button">Sign in</button>
         </p>
+        <button id="preflightBtn" class="btn ghost" type="button">Test connection</button>
       </section>
 
       <section id="wanPanel" class="panel hidden">
@@ -145,6 +146,11 @@
           <input id="showLegend" class="filter" type="checkbox" checked>
           <span>Show legend on the diagram</span>
         </label>
+        <label class="check">
+          <input id="redactExports" class="filter" type="checkbox">
+          <span>Redact IPs, MACs and client names</span>
+        </label>
+        <p class="hint">Masks addresses and hostnames on the diagram itself and in every report, image, download and handover pack. Placeholders stay consistent in this view, so the topology is still readable.</p>
 
         <label class="field">
           <span>Focus (device, MAC or hostname)</span>
@@ -168,6 +174,7 @@
         <h2>Actions</h2>
         <button id="generateBtn" class="btn primary" type="button">Generate diagram</button>
         <button id="reportBtn" class="btn" type="button">Open site report</button>
+        <button id="handoverBtn" class="btn" type="button">Download handover pack</button>
         <button id="downloadBtn" class="btn" type="button">Download .drawio</button>
         <button id="exportPngBtn" class="btn" type="button">Export PNG from draw.io</button>
         <button id="fitBtn" class="btn" type="button">Fit to view</button>
@@ -183,9 +190,13 @@
           Upload edited .drawio
           <input id="uploadDrawio" type="file" accept=".drawio,.xml,application/xml" hidden>
         </label>
+        <button id="shareBtn" class="btn" type="button">Share read-only link</button>
         <p id="savedHint" class="hint">Saves keep the edited draw.io XML and the topology it came from.</p>
         <p id="savedError" class="error"></p>
         <ul id="versionList" class="version-list"></ul>
+        <h3 class="saved-subhead">Shared links</h3>
+        <p id="shareHint" class="hint">Create a stable, expiring link to this diagram and report.</p>
+        <ul id="shareList" class="version-list"></ul>
       </section>
     </aside>
 
@@ -193,9 +204,22 @@
       <div class="canvas-head">
         <div class="canvas-head-main">
           <div id="stats" class="stats">No diagram yet</div>
+          <span id="redactBadge" class="redact-badge hidden" title="Addresses, MACs and client names are masked in this view and its exports">Redacted view</span>
           <button id="viewingBadge" class="view-badge hidden" type="button" title="Back to the current topology"></button>
         </div>
-        <div id="warnings" class="warnings"></div>
+        <div class="canvas-tools">
+          <div class="live-controls">
+            <label for="liveSelect" class="live-label">Live</label>
+            <select id="liveSelect" class="live-select" title="Refresh the diagram automatically">
+              <option value="0">Off</option>
+              <option value="30">30 s</option>
+              <option value="60">1 min</option>
+              <option value="300">5 min</option>
+            </select>
+            <span id="liveStatus" class="live-status hidden"></span>
+          </div>
+          <div id="warnings" class="warnings"></div>
+        </div>
       </div>
       <div id="diagramArea" class="frame-wrap">
         <div id="empty" class="empty">
@@ -380,6 +404,77 @@
         <button id="confirmOk" class="btn danger" type="button">Delete</button>
       </div>
     </div>
+  </dialog>
+
+  <dialog id="preflightDialog" class="dialog wide">
+    <div class="dialog-body">
+      <h2>Connection check</h2>
+      <p id="preflightSummary" class="hint">Testing the controller…</p>
+      <ul id="preflightChecks" class="check-list"></ul>
+      <div class="dialog-actions">
+        <button id="preflightClose" class="btn ghost" type="button">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="diffDialog" class="dialog wide">
+    <div class="dialog-body">
+      <h2 id="diffTitle">What changed</h2>
+      <p id="diffSummary" class="hint"></p>
+      <div id="diffBody" class="diff-body"></div>
+      <div class="dialog-actions">
+        <button id="diffClose" class="btn ghost" type="button">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="shareDialog" class="dialog">
+    <form id="shareForm">
+      <h2>Share read-only link</h2>
+      <p class="hint">Creates a stable snapshot of this diagram and report. Anyone with the link can view it; no account is needed.</p>
+      <label class="field">
+        <span>Label (optional)</span>
+        <input id="shareLabel" maxlength="120" placeholder="e.g. Client handover">
+      </label>
+      <div class="field-row">
+        <label class="field">
+          <span>Expires</span>
+          <select id="shareExpiry">
+            <option value="1">1 day</option>
+            <option value="7" selected>7 days</option>
+            <option value="30">30 days</option>
+            <option value="90">90 days</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Includes</span>
+          <input value="Diagram + report" readonly>
+        </label>
+      </div>
+      <label class="check">
+        <input id="shareRedact" type="checkbox" checked>
+        <span>Hide IPs, MACs and client names</span>
+      </label>
+      <label class="check">
+        <input id="shareReport" type="checkbox" checked>
+        <span>Include the full site report and client tables</span>
+      </label>
+      <p id="shareError" class="error"></p>
+      <div id="shareResult" class="share-result hidden">
+        <label class="field">
+          <span>Link</span>
+          <input id="shareUrl" readonly>
+        </label>
+        <div class="dialog-actions">
+          <button id="shareCopy" class="btn ghost" type="button">Copy link</button>
+          <a id="shareOpen" class="btn ghost" target="_blank" rel="noopener">Open</a>
+        </div>
+      </div>
+      <div class="dialog-actions">
+        <button id="shareCancel" class="btn ghost" type="button">Close</button>
+        <button id="shareSubmit" class="btn primary" type="submit">Create link</button>
+      </div>
+    </form>
   </dialog>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>

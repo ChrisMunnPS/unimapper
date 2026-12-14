@@ -1,3 +1,4 @@
+import copy
 import sys
 import unittest
 import xml.etree.ElementTree as ET
@@ -65,6 +66,23 @@ class GraphTests(unittest.TestCase):
         nodes = {node.label: node for node in graph.nodes}
         self.assertEqual(nodes["SW-Core"].sublabel, "10.0.0.2")
         self.assertTrue(any("Port " in edge.label for edge in graph.edges))
+
+    def test_duplicate_hostnames_are_disambiguated(self):
+        snapshot = demo_snapshot()
+        first = next(c for c in snapshot.clients if c.hostname and c.ip and c.wired)
+        second = copy.deepcopy(first)
+        second.mac = "aa:bb:cc:dd:ee:ff"
+        second.ip = "10.0.0.250"
+        snapshot.clients.append(second)
+
+        graph = build_graph(snapshot, Filters(clients="all"))
+        labels = {node.label for node in graph.nodes}
+        self.assertIn(f"{first.hostname} ({first.ip.rsplit('.', 1)[-1]})", labels)
+        self.assertIn(f"{first.hostname} (250)", labels)
+        self.assertTrue(
+            any("hostname" in warning and "stale" in warning for warning in graph.warnings),
+            graph.warnings,
+        )
 
     def test_device_tooltips_include_health(self):
         graph = build(clients="none")

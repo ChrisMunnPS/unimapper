@@ -29,6 +29,12 @@
   let excludedDevices = new Set();
   let portModes = new Map(); // "mac:port" -> "collapse" | "hide"
   let topologyData = null;
+  let liveTimer = null;
+  let liveInterval = 0;
+  let liveBusy = false;
+  let lastLiveAt = 0;
+  let liveBaseline = new Map(); // mac -> online
+  let shareRows = [];
 
   // -- helpers ---------------------------------------------------------
 
@@ -43,6 +49,7 @@
     const params = new URLSearchParams();
     if (selectedController) params.set("controller", selectedController);
     if (selectedSite) params.set("site", selectedSite);
+    if ($("redactExports").checked) params.set("redact", "1");
     return params;
   }
 
@@ -60,6 +67,7 @@
       unmanaged: String($("unmanaged").checked),
       ports_on_devices: String($("portsOnDevices").checked),
       legend: String($("showLegend").checked),
+      redact: String($("redactExports").checked),
       focus: $("focus").value.trim(),
       exclude_devices: [...excludedDevices].join(","),
       hide_ports: [...portModes]
@@ -458,6 +466,146 @@
     refreshDiagram();
   }
 
+  // -- live / NOC mode -------------------------------------------------
+
+  function deviceStateMap(devices) {
+    const map = new Map();
+    for (const device of devices || []) map.set(device.mac, Boolean(device.online));
+    return map;
+  }
+
+  async function liveDeviceStates() {
+    const params = topologyParams();
+    params.set("hide_offline", "false");
+    const response = await api(`/api/topology?${params.toString()}`);
+    if (!response.ok) return null;
+    const data = await response.json();
+    return { map: deviceStateMap(data.devices), devices: data.devices || [] };
+  }
+
+  function setLiveInterval(value) {
+    liveInterval = Number(value) || 0;
+    remember("unimapper.live", String(liveInterval));
+    if (liveTimer) {
+      clearInterval(liveTimer);
+      liveTimer = null;
+    }
+    const status = $("liveStatus");
+    if (!liveInterval) {
+      status.classList.add("hidden");
+      status.textContent = "";
+      liveBaseline = null;
+      return;
+    }
+    liveBaseline = null;
+    lastLiveAt = Date.now();
+    status.classList.remove("hidden");
+    liveTimer = setInterval(liveTick, 1000);
+    // Prime the baseline so the first tick can already report changes since
+    // live mode was switched on.
+    liveDeviceStates()
+      .then((data) => {
+        if (data && liveInterval) liveBaseline = data.map;
+      })
+      .catch(() => {});
+    updateLiveStatus();
+  }
+
+  function updateLiveStatus() {
+    if (!liveInterval) return;
+    const status = $("liveStatus");
+    status.classList.remove("hidden");
+    if (document.hidden) {
+      status.textContent = "Paused (tab hidden)";
+      status.classList.remove("active");
+      return;
+    }
+    if (liveBusy) {
+      status.textContent = "Refreshing…";
+      status.classList.add("active");
+      return;
+    }
+    const seconds = Math.max(0, Math.floor((Date.now() - lastLiveAt) / 1000));
+    const next = Math.max(0, Math.ceil((liveInterval * 1000 - (Date.now() - lastLiveAt)) / 1000));
+    const ago = seconds < 5 ? "just now" : seconds < 60 ? `${seconds}s ago` : `${Math.floor(seconds / 60)}m ago`;
+    status.textContent = `Updated ${ago} · next ${next}s`;
+    status.classList.add("active");
+  }
+
+  async function liveTick() {
+    updateLiveStatus();
+    if (!liveInterval || document.hidden || liveBusy) return;
+    if (viewingVersion || !$("reportView").classList.contains("hidden")) return;
+    if (Date.now() - lastLiveAt < liveInterval * 1000) return;
+    await liveRefresh();
+  }
+
+  async function liveRefresh() {
+    liveBusy = true;
+    updateLiveStatus();
+    const before = liveBaseline ? new Map(liveBaseline) : null;
+    try {
+      await loadDiagram(true);
+      const current = await liveDeviceStates();
+      if (current) {
+        if (before) renderLiveChanges(compareDeviceStates(before, current));
+        liveBaseline = current.map;
+      }
+      lastLiveAt = Date.now();
+    } catch (error) {
+      notify(`Live refresh failed: ${error.message || error}`, "warn");
+      lastLiveAt = Date.now();
+    } finally {
+      liveBusy = false;
+      updateLiveStatus();
+    }
+  }
+
+  function compareDeviceStates(before, current) {
+    const changes = { added: [], removed: [], offline: [], online: [] };
+    const names = new Map();
+    for (const device of current.devices || []) names.set(device.mac, device.name || device.mac);
+    for (const [mac, online] of current.map) {
+      if (!before.has(mac)) changes.added.push(names.get(mac) || mac);
+      else if (before.get(mac) !== online) (online ? changes.online : changes.offline).push(names.get(mac) || mac);
+    }
+    for (const mac of before.keys()) {
+      if (!current.map.has(mac)) changes.removed.push(mac);
+    }
+    return changes;
+  }
+
+  function renderLiveChanges(changes) {
+    const bits = [];
+    const chips = [];
+    const add = (count, one, many, tone, names) => {
+      if (!count) return;
+      bits.push(`${count} ${count === 1 ? one : many}`);
+      const extra = names.length <= 3 ? names.join(", ") : "";
+      const label = `Live · ${count} ${count === 1 ? one : many}${extra ? ` (${extra})` : ""}`;
+      const chip = nodeEl("span", `live-change ${tone || ""}`, label);
+      if (names.length > 3) chip.title = names.join(", ");
+      chips.push(chip);
+    };
+    add(changes.added.length, "new device", "new devices", "", changes.added);
+    add(changes.offline.length, "device offline", "devices offline", "warn", changes.offline);
+    add(changes.online.length, "device back online", "devices back online", "ok", changes.online);
+    add(changes.removed.length, "device removed", "devices removed", "warn", changes.removed);
+    if (!bits.length) return;
+    const warnings = $("warnings");
+    for (const chip of chips) warnings.appendChild(chip);
+    notify(`Live update: ${bits.join(", ")}.`, changes.offline.length || changes.removed.length ? "warn" : "ok");
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (!liveInterval) return;
+    if (!document.hidden && Date.now() - lastLiveAt >= liveInterval * 1000) {
+      liveRefresh();
+    } else {
+      updateLiveStatus();
+    }
+  });
+
   function showError(message) {
     const box = $("errorBox");
     box.textContent = message;
@@ -526,6 +674,15 @@
     await loadDiagram(false);
     await loadVersions();
     await loadTopology();
+    await loadShares();
+    startRememberedLive();
+  }
+
+  function startRememberedLive() {
+    const value = Number($("liveSelect").value || remembered("unimapper.live") || 0);
+    if (![0, 30, 60, 300].includes(value)) return;
+    $("liveSelect").value = String(value);
+    setLiveInterval(value);
   }
 
   function openAppLogin() {
@@ -844,17 +1001,25 @@
 
   function reportCover(cover) {
     const block = reportEl("header", "report-cover");
+    if (cover.logo) {
+      const logo = reportEl("img", "report-cover-logo");
+      logo.src = cover.logo;
+      logo.alt = cover.company || "";
+      block.appendChild(logo);
+    }
     block.appendChild(reportEl("span", "report-cover-eyebrow", cover.eyebrow || "UniMapper site report"));
     block.appendChild(reportEl("h2", "report-cover-site", cover.site || "Site"));
     block.appendChild(reportEl("p", "report-cover-title", cover.title || "Site handover report"));
     if (cover.subtitle) block.appendChild(reportEl("p", "report-cover-subtitle", cover.subtitle));
     const meta = reportEl("div", "report-cover-meta");
-    for (const [label, value] of [
+    const metaRows = [
       ["Generated", cover.generated],
       ["Controller", cover.controller],
       ["Mode", cover.mode],
       ["UniMapper", cover.version],
-    ]) {
+    ];
+    if (cover.prepared_by) metaRows.push(["Prepared by", cover.prepared_by]);
+    for (const [label, value] of metaRows) {
       const item = reportEl("div", "report-cover-meta-item");
       item.append(
         reportEl("span", "report-cover-meta-label", label),
@@ -1251,6 +1416,8 @@
     excludedDevices.clear();
     portModes.clear();
     topologyData = null;
+    liveBaseline = null;
+    lastLiveAt = Date.now();
     renderViewing();
     updateSaveState();
     renderDeviceFilters();
@@ -1265,6 +1432,7 @@
     await loadDiagram(false);
     await loadVersions();
     await loadTopology();
+    await loadShares();
   }
 
   async function switchSite() {
@@ -1276,6 +1444,7 @@
     else await loadDiagram(false);
     await loadVersions();
     await loadTopology();
+    await loadShares();
   }
 
   async function refreshStatus() {
@@ -1300,6 +1469,43 @@
       pill.textContent = "Offline";
       pill.className = "pill error";
       return { authenticated: false, auth_required: false };
+    }
+  }
+
+  async function openPreflight() {
+    const button = $("preflightBtn");
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = "Testing…";
+    $("preflightChecks").replaceChildren();
+    $("preflightSummary").textContent = "Testing the controller…";
+    openDialog("preflightDialog");
+    try {
+      const response = await api(`/api/preflight?${scopeParams().toString()}`);
+      if (!response.ok) throw new Error(await errorDetail(response, "Could not test the connection."));
+      renderPreflight(await response.json());
+    } catch (error) {
+      $("preflightSummary").textContent = error.message || String(error);
+    } finally {
+      button.disabled = false;
+      button.textContent = label;
+    }
+  }
+
+  function renderPreflight(data) {
+    const controller = data.controller || {};
+    $("preflightSummary").textContent = `${controller.name || "Controller"} · ${controller.url || "demo"} · ${data.ok ? "ready to use" : "needs attention"}`;
+    const list = $("preflightChecks");
+    list.replaceChildren();
+    for (const check of data.checks || []) {
+      const row = nodeEl("li", `check-row ${check.status || "info"}`);
+      const dot = nodeEl("span", "check-dot");
+      dot.setAttribute("aria-hidden", "true");
+      const body = nodeEl("div", "check-body");
+      body.append(nodeEl("strong", "check-title", check.title), nodeEl("span", "check-detail", check.detail));
+      if (check.hint) body.append(nodeEl("span", "check-hint", check.hint));
+      row.append(dot, body);
+      list.appendChild(row);
     }
   }
 
@@ -1420,16 +1626,21 @@
       } else if (data.event === "save" && data.xml) {
         lastXml = data.xml;
         updateSaveState();
-      } else if (data.event === "export" && data.data) {
-        if (data.format === "xml" && pendingExport) {
+      } else if (data.event === "export") {
+        // draw.io returns XML in `xml` (editor builds) and image payloads in
+        // `data`; accept both so save works across editor versions.
+        const payload = data.data || data.xml;
+        if (!payload) return;
+        const isXml = data.format === "xml" || typeof data.xml === "string";
+        if (isXml && pendingExport) {
           clearTimeout(pendingExport.timer);
           const resolve = pendingExport.resolve;
           pendingExport = null;
-          lastXml = data.data;
+          lastXml = payload;
           updateSaveState();
-          resolve(data.data);
+          resolve(payload);
         } else {
-          downloadDataUri(data.data, "unimapper.png");
+          downloadDataUri(payload, "unimapper.png");
         }
       }
     });
@@ -1536,12 +1747,18 @@
         ? "Open this version in draw.io"
         : "Set DRAWIO_EMBED=true to open versions in the editor";
       load.addEventListener("click", () => loadVersion(item));
+      const compare = document.createElement("button");
+      compare.type = "button";
+      compare.className = "mini-btn";
+      compare.textContent = "Compare";
+      compare.title = "What changed since this diagram was saved";
+      compare.addEventListener("click", () => openDiff(item));
       const download = document.createElement("button");
       download.type = "button";
       download.className = "mini-btn";
       download.textContent = "Download";
       download.addEventListener("click", () => downloadVersion(item));
-      actions.append(load, download);
+      actions.append(load, compare, download);
       if (canEdit) {
         const remove = document.createElement("button");
         remove.type = "button";
@@ -1572,6 +1789,231 @@
       renderVersions(data.versions || [], Boolean(data.can_edit));
     } catch (error) {
       $("savedError").textContent = error.message || String(error);
+    }
+  }
+
+  async function loadShares() {
+    if (!(session && session.authenticated)) return;
+    $("shareHint").textContent = "Create a stable, expiring link to this diagram and report.";
+    try {
+      const response = await api(`/api/shares?${scopeParams().toString()}`);
+      if (!response.ok) {
+        if (response.status === 401) return;
+        $("shareHint").textContent = await errorDetail(response, "Could not load shared links.");
+        return;
+      }
+      const data = await response.json();
+      shareRows = data.shares || [];
+      renderShares(Boolean(data.can_edit));
+    } catch (error) {
+      $("shareHint").textContent = error.message || String(error);
+    }
+  }
+
+  function absoluteUrl(path) {
+    try {
+      return new URL(path, window.location.href).href;
+    } catch (error) {
+      return path;
+    }
+  }
+
+  function renderShares(canEdit) {
+    const list = $("shareList");
+    list.replaceChildren();
+    if (!shareRows.length) {
+      list.appendChild(nodeEl("li", "version-empty", "No shared links for this site yet."));
+      return;
+    }
+    $("shareHint").textContent = `${shareRows.length} shared link${shareRows.length === 1 ? "" : "s"} for this site.`;
+    for (const item of shareRows) {
+      const row = nodeEl("li", "version-row");
+      const top = nodeEl("div", "version-top");
+      const name = nodeEl("strong", "version-name", item.label || "Shared diagram");
+      const badges = nodeEl("span", "badges");
+      const stateLabel = { active: "Active", expired: "Expired", revoked: "Revoked" }[item.state] || item.state;
+      addBadge(badges, stateLabel, item.state === "active" ? "ok" : "muted");
+      if (item.redact) addBadge(badges, "Redacted", "warn");
+      top.append(name, badges);
+      const meta = nodeEl("div", "version-meta", `${item.created_label || ""} · expires ${item.expires_label || "—"} · ${item.views} view${item.views === 1 ? "" : "s"}`);
+      row.append(top, meta);
+      const actions = nodeEl("div", "version-actions");
+      if (item.state === "active" && item.path) {
+        const url = absoluteUrl(item.path);
+        const copy = nodeEl("button", "mini-btn", "Copy link");
+        copy.type = "button";
+        copy.addEventListener("click", async () => {
+          if (await copyText(url)) notify("Link copied.");
+          else notify("Could not copy the link; select it in the share dialog instead.", "warn");
+        });
+        const open = nodeEl("a", "mini-btn", "Open");
+        open.href = url;
+        open.target = "_blank";
+        open.rel = "noopener";
+        actions.append(copy, open);
+      }
+      if (canEdit && item.state !== "revoked") {
+        const revoke = nodeEl("button", "mini-btn danger", "Revoke");
+        revoke.type = "button";
+        revoke.addEventListener("click", () => revokeShare(item));
+        actions.appendChild(revoke);
+      }
+      row.appendChild(actions);
+      list.appendChild(row);
+    }
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (error) {
+      const input = $("shareUrl");
+      input.value = text;
+      input.focus();
+      input.select();
+      try {
+        return document.execCommand("copy");
+      } catch (fallback) {
+        return false;
+      }
+    }
+  }
+
+  function openShareDialog() {
+    $("shareLabel").value = "";
+    $("shareExpiry").value = "7";
+    $("shareRedact").checked = true;
+    $("shareReport").checked = true;
+    $("shareError").textContent = "";
+    $("shareResult").classList.add("hidden");
+    $("shareSubmit").disabled = false;
+    $("shareSubmit").textContent = "Create link";
+    openDialog("shareDialog");
+    $("shareLabel").focus();
+  }
+
+  async function submitShare(event) {
+    event.preventDefault();
+    const button = $("shareSubmit");
+    button.disabled = true;
+    button.textContent = "Creating…";
+    $("shareError").textContent = "";
+    $("shareResult").classList.add("hidden");
+    try {
+      const response = await api("/api/shares", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...versionFields(),
+          label: $("shareLabel").value.trim(),
+          expiry_days: Number($("shareExpiry").value || 7),
+          redact: $("shareRedact").checked,
+          include_report: $("shareReport").checked,
+        }),
+      });
+      if (!response.ok) throw new Error(await errorDetail(response, "Could not create the link."));
+      const data = await response.json();
+      const url = data.share.url || absoluteUrl(data.share.path);
+      $("shareUrl").value = url;
+      $("shareOpen").href = url;
+      $("shareResult").classList.remove("hidden");
+      notify("Read-only link created.");
+      await loadShares();
+      $("shareUrl").focus();
+      $("shareUrl").select();
+    } catch (error) {
+      $("shareError").textContent = error.message || String(error);
+    } finally {
+      button.disabled = false;
+      button.textContent = "Create link";
+    }
+  }
+
+  async function revokeShare(item) {
+    const okay = await confirmAction(
+      "Revoke shared link?",
+      `“${item.label || "Shared diagram"}” will stop working immediately. You can create a new link later.`,
+      "Revoke link"
+    );
+    if (!okay) return;
+    const response = await api(`/api/shares/${item.id}`, { method: "DELETE" });
+    if (!response.ok) {
+      $("shareHint").textContent = await errorDetail(response, "Could not revoke the link.");
+      return;
+    }
+    notify("Shared link revoked.");
+    await loadShares();
+  }
+
+  async function openDiff(item) {
+    $("diffTitle").textContent = `What changed since “${item.name}”`;
+    $("diffSummary").textContent = "Comparing with the current topology…";
+    $("diffBody").replaceChildren();
+    openDialog("diffDialog");
+    try {
+      const response = await api(`/api/versions/${item.id}/diff`);
+      if (!response.ok) throw new Error(await errorDetail(response, "Could not compare this version."));
+      renderDiff(await response.json());
+    } catch (error) {
+      $("diffSummary").textContent = error.message || String(error);
+    }
+  }
+
+  function renderDiff(data) {
+    const body = $("diffBody");
+    body.replaceChildren();
+    if (!data.available) {
+      $("diffSummary").textContent = data.message || "No change data is stored for this version.";
+      return;
+    }
+    $("diffSummary").textContent = data.against
+      ? `Comparing “${data.version.name}” with “${data.against.name}”.`
+      : `${data.headline || "Comparison complete"} · current topology ${data.generated_at ? new Date(data.generated_at).toLocaleString() : "now"}`;
+    const summary = nodeEl("div", "diff-summary");
+    for (const item of data.summary || []) {
+      summary.appendChild(nodeEl("span", `badge ${item.tone || "muted"}`, `${item.value} ${item.label}`));
+    }
+    if (summary.children.length) body.appendChild(summary);
+    if (!(data.groups || []).length) {
+      body.appendChild(nodeEl("p", "hint", "No topology changes were detected."));
+      return;
+    }
+    for (const group of data.groups) {
+      const section = nodeEl("section", "diff-group");
+      section.appendChild(nodeEl("h3", "", group.title));
+      for (const item of group.items || []) {
+        const row = nodeEl("div", "diff-item");
+        const text = nodeEl("div", "");
+        text.appendChild(nodeEl("strong", "", item.title));
+        if (item.detail) text.appendChild(nodeEl("span", "diff-detail", item.detail));
+        row.append(nodeEl("span", `diff-kind ${item.kind}`, item.kind), text);
+        section.appendChild(row);
+      }
+      body.appendChild(section);
+    }
+  }
+
+  async function downloadHandover() {
+    const button = $("handoverBtn");
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = "Building…";
+    try {
+      const response = await api(`/api/handover.zip?${filterParams().toString()}`);
+      if (!response.ok) throw new Error(await errorDetail(response, "Could not build the handover pack."));
+      const blob = await response.blob();
+      const disposition = response.headers.get("Content-Disposition") || "";
+      const match = /filename="([^"]+)"/.exec(disposition);
+      const url = URL.createObjectURL(blob);
+      downloadDataUri(url, match ? match[1] : "unimapper-handover.zip");
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      notify("Handover pack downloaded.");
+    } catch (error) {
+      showError(error.message || String(error));
+    } finally {
+      button.disabled = false;
+      button.textContent = label;
     }
   }
 
@@ -1790,6 +2232,10 @@
 
     $("generateBtn").addEventListener("click", () => loadDiagram(false));
     $("reportBtn").addEventListener("click", () => openReport(false));
+    $("redactExports").addEventListener("change", async () => {
+      $("redactBadge").classList.toggle("hidden", !$("redactExports").checked);
+      if (!$("reportView").classList.contains("hidden")) await openReport(false);
+    });
     $("reportBack").addEventListener("click", closeReport);
     $("reportPrint").addEventListener("click", () => window.print());
     $("refreshBtn").addEventListener("click", async () => {
@@ -1799,6 +2245,7 @@
       else await loadDiagram(true);
       await loadVersions();
       await loadTopology();
+      await loadShares();
     });
     $("controllerSelect").addEventListener("change", switchController);
     $("siteSelect").addEventListener("change", switchSite);
@@ -1856,6 +2303,20 @@
       closeDialog("saveDialog");
     });
     $("viewingBadge").addEventListener("click", () => loadDiagram(false));
+    $("preflightBtn").addEventListener("click", openPreflight);
+    $("preflightClose").addEventListener("click", () => closeDialog("preflightDialog"));
+    $("handoverBtn").addEventListener("click", downloadHandover);
+    $("shareBtn").addEventListener("click", openShareDialog);
+    $("shareForm").addEventListener("submit", submitShare);
+    $("shareCancel").addEventListener("click", () => closeDialog("shareDialog"));
+    $("shareCopy").addEventListener("click", async () => {
+      const value = $("shareUrl").value;
+      if (!value) return;
+      if (await copyText(value)) notify("Link copied.");
+      else notify("Could not copy the link; select it manually.", "warn");
+    });
+    $("diffClose").addEventListener("click", () => closeDialog("diffDialog"));
+    $("liveSelect").addEventListener("change", () => setLiveInterval($("liveSelect").value));
     $("clearDeviceFilters").addEventListener("click", clearDeviceFilters);
     $("portsOnDevices").addEventListener("change", syncPortOption);
     $("vlan").addEventListener("input", debounce(() => loadTopology(), 700));

@@ -428,6 +428,30 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
     hidden_by_limit = len(individual) - len(shown)
     unattached = 0
 
+    # Two devices can genuinely share a hostname (a VM and a physical box, or a
+    # stale controller record). Tell them apart in the diagram instead of
+    # showing two identical labels, and warn that the controller has duplicates.
+    hostname_groups: dict[str, list] = defaultdict(list)
+    for client in pool:
+        name = (client.hostname or "").strip()
+        if name:
+            hostname_groups[name.lower()].append(client)
+    duplicate_names = {
+        name: members for name, members in hostname_groups.items() if len(members) > 1
+    }
+
+    def client_label(client) -> str:
+        name = (client.hostname or "").strip()
+        if not name:
+            return client.mac
+        if name.lower() not in duplicate_names:
+            return name
+        if client.ip:
+            suffix = client.ip.rsplit(".", 1)[-1]
+        else:
+            suffix = canonical_mac(client.mac)[-5:]
+        return f"{name} ({suffix})"
+
     for key in sorted(groups):
         members = groups[key]
         first = members[0]
@@ -500,7 +524,7 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
         nodes[nid] = Node(
             id=nid,
             kind="client",
-            label=client.hostname or client.mac,
+            label=client_label(client),
             sublabel=sublabel,
             width=panels.CLIENT_WIDTH,
             height=panels.CLIENT_HEIGHT,
@@ -541,6 +565,18 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
     if unattached:
         warnings.append(
             f"{unattached} client{'s' if unattached != 1 else ''} skipped because their parent device was not in the diagram."
+        )
+    if duplicate_names:
+        names = sorted(duplicate_names)
+        detail = ", ".join(
+            f'"{duplicate_names[name][0].hostname}" x{len(duplicate_names[name])}'
+            for name in names[:3]
+        )
+        if len(names) > 3:
+            detail += f" and {len(names) - 3} more"
+        warnings.append(
+            f"{len(names)} hostname{'s' if len(names) != 1 else ''} used by more than one client "
+            f"({detail}). They are separate MAC addresses, so check for stale controller records."
         )
 
     graph = Graph(

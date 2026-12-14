@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import json
 import os
 import sqlite3
@@ -93,6 +94,7 @@ class Store:
                 name text not null,
                 note text not null default '',
                 xml text not null,
+                facts text not null default '{}',
                 revision text not null,
                 topology_at text not null default '',
                 created_at real not null,
@@ -111,6 +113,41 @@ class Store:
             self._conn.execute(
                 "alter table diagram_versions add column controller text not null default ''"
             )
+        if "facts" not in columns:
+            # Databases created before change tracking cannot diff old saves;
+            # the Compare view explains that and asks for a new save.
+            self._conn.execute(
+                "alter table diagram_versions add column facts text not null default '{}'"
+            )
+        self._conn.execute(
+            """
+            create table if not exists shares (
+                id text primary key,
+                controller text not null default '',
+                site text not null default '',
+                site_name text not null default '',
+                label text not null default '',
+                filters text not null default '{}',
+                redact integer not null default 1,
+                include_report integer not null default 1,
+                xml text not null default '',
+                svg text not null default '',
+                report_json text not null default '{}',
+                revision text not null default '',
+                generated_at text not null default '',
+                created_at real not null,
+                created_by integer references users(id) on delete set null,
+                created_by_name text not null default '',
+                expires_at real not null,
+                revoked integer not null default 0,
+                views integer not null default 0,
+                last_viewed_at real not null default 0
+            )
+            """
+        )
+        self._conn.execute(
+            "create index if not exists shares_scope on shares(controller, site, created_at desc)"
+        )
         self._conn.execute(
             "create index if not exists diagram_versions_site on diagram_versions(site, created_at desc)"
         )
@@ -123,7 +160,11 @@ class Store:
         )
         self._conn.commit()
         _restrict(db_path)
-        self._fernet = Fernet(_derive_key(secret_key) if secret_key else self._load_key())
+        key = _derive_key(secret_key) if secret_key else self._load_key()
+        self._key = key
+        # Separate MAC key for bearer tokens; never used as the Fernet key.
+        self._signing_key = hashlib.sha256(key + b"unimapper/share-token/v1").digest()
+        self._fernet = Fernet(key)
 
     def _load_key(self) -> bytes:
         path = self.data_dir / "secret.key"
@@ -168,6 +209,18 @@ class Store:
 
     def set_secret_json(self, key: str, value: Any) -> None:
         self.set(key, self._fernet.encrypt(json.dumps(value).encode("utf-8")))
+
+    # -- signed tokens ---------------------------------------------------
+
+    def sign(self, message: str) -> str:
+        digest = hmac.new(
+            self._signing_key, (message or "").encode("utf-8"), hashlib.sha256
+        ).digest()
+        return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+
+    def verify(self, message: str, signature: str) -> bool:
+        expected = self.sign(message)
+        return hmac.compare_digest(expected, (signature or "").strip())
 
     # -- local accounts -------------------------------------------------
 
@@ -346,6 +399,7 @@ class Store:
             "name",
             "note",
             "xml",
+            "facts",
             "revision",
             "topology_at",
             "created_at",
@@ -353,7 +407,9 @@ class Store:
             "created_by_name",
         )
         values = tuple(
-            (record.get(column) or "") if column == "controller" else record.get(column)
+            (record.get(column) or "")
+            if column in ("controller", "facts")
+            else record.get(column)
             for column in columns
         )
         with self._lock:
@@ -451,6 +507,129 @@ class Store:
             )
             self._conn.commit()
         return len(ids)
+
+    # -- read-only shares ------------------------------------------------
+
+    def create_share(self, record: dict) -> dict:
+        columns = (
+            "id",
+            "controller",
+            "site",
+            "site_name",
+            "label",
+            "filters",
+            "redact",
+            "include_report",
+            "xml",
+            "svg",
+            "report_json",
+            "revision",
+            "generated_at",
+            "created_at",
+            "created_by",
+            "created_by_name",
+            "expires_at",
+            "revoked",
+            "views",
+            "last_viewed_at",
+        )
+        defaults = {
+            "controller": "",
+            "site": "",
+            "site_name": "",
+            "label": "",
+            "filters": "{}",
+            "redact": 0,
+            "include_report": 1,
+            "xml": "",
+            "svg": "",
+            "report_json": "{}",
+            "revision": "",
+            "generated_at": "",
+            "created_at": 0.0,
+            "created_by": None,
+            "created_by_name": "",
+            "expires_at": 0.0,
+            "revoked": 0,
+            "views": 0,
+            "last_viewed_at": 0.0,
+        }
+        values = tuple(
+            record[column]
+            if column in record and record[column] is not None
+            else defaults[column]
+            for column in columns
+        )
+        with self._lock:
+            self._conn.execute(
+                f"insert into shares({', '.join(columns)}) "
+                f"values({', '.join('?' for _ in columns)})",
+                values,
+            )
+            self._conn.commit()
+        return self.get_share(record["id"]) or {}
+
+    def get_share(self, share_id: str) -> Optional[dict]:
+        with self._lock:
+            row = self._conn.execute("select * from shares where id = ?", (share_id,)).fetchone()
+        return dict(row) if row else None
+
+    def list_shares(
+        self,
+        controller: Optional[str] = None,
+        site: Optional[str] = None,
+        limit: int = 100,
+    ) -> list[dict]:
+        query = (
+            "select id, controller, site, site_name, label, filters, redact, include_report, "
+            "revision, generated_at, created_at, created_by_name, expires_at, revoked, views, "
+            "last_viewed_at from shares"
+        )
+        clauses: list[str] = []
+        params: list = []
+        if controller:
+            clauses.append("controller = ?")
+            params.append(controller)
+        if site:
+            clauses.append("site = ?")
+            params.append(site)
+        if clauses:
+            query += " where " + " and ".join(clauses)
+        query += " order by created_at desc limit ?"
+        with self._lock:
+            rows = self._conn.execute(query, (*params, max(1, int(limit)))).fetchall()
+        return [dict(row) for row in rows]
+
+    def revoke_share(self, share_id: str) -> bool:
+        with self._lock:
+            cursor = self._conn.execute(
+                "update shares set revoked = 1 where id = ?", (share_id,)
+            )
+            self._conn.commit()
+        return cursor.rowcount > 0
+
+    def delete_share(self, share_id: str) -> bool:
+        with self._lock:
+            cursor = self._conn.execute("delete from shares where id = ?", (share_id,))
+            self._conn.commit()
+        return cursor.rowcount > 0
+
+    def record_share_view(self, share_id: str, now: float) -> None:
+        with self._lock:
+            self._conn.execute(
+                "update shares set views = views + 1, last_viewed_at = ? where id = ?",
+                (now, share_id),
+            )
+            self._conn.commit()
+
+    def prune_shares(self, before: float) -> int:
+        """Drop revoked or expired shares whose expiry is older than ``before``."""
+        with self._lock:
+            cursor = self._conn.execute(
+                "delete from shares where expires_at < ?", (before,)
+            )
+            self._conn.commit()
+        return cursor.rowcount
 
     def close(self) -> None:
         with self._lock:

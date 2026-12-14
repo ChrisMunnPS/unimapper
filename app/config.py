@@ -32,6 +32,12 @@ class Settings(BaseSettings):
     version_retention: int = 50  # per controller + site + filter scope
     max_version_mb: int = 8
 
+    # Optional branding for reports and handover packs. No vendor artwork is
+    # bundled; point REPORT_LOGO at an image you are licensed to use.
+    report_company: str = ""
+    report_prepared_by: str = ""
+    report_logo: str = ""
+
     # UniFi controller authentication: demo | local | apikey
     auth_mode: str = "demo"
     controller_url: str = ""

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import json
 import logging
 import secrets
 import time
@@ -18,7 +19,23 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from app import __version__, auth, drawio, icons, layout, preview, report, topology, totp, versions
+from app import (
+    __version__,
+    auth,
+    drawio,
+    facts,
+    handover,
+    icons,
+    layout,
+    preflight,
+    preview,
+    redact as redact_mod,
+    report,
+    shares,
+    topology,
+    totp,
+    versions,
+)
 from app import health as health_mod
 from app import graph as graph_mod
 from app.config import Settings, get_settings
@@ -217,6 +234,8 @@ async def lifespan(app: FastAPI):
     settings = get_settings()
     store = Store(settings.data_dir, settings.secret_key)
     store.prune_sessions(time.time())
+    # Keep recently expired links visible in the UI; drop old rows at startup.
+    store.prune_shares(time.time() - 30 * 86400)
     controllers, default_controller = load_controllers(settings)
     registry = ControllerRegistry(settings, store, controllers, default_controller)
     store.backfill_version_controller(default_controller)
@@ -298,7 +317,7 @@ async def security_headers(request: Request, call_next):
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
         f"script-src 'self' 'nonce-{nonce}'; "
-        "style-src 'self'; "
+        f"style-src 'self' 'nonce-{nonce}'; "
         "img-src 'self' data: blob:; "
         "font-src 'self'; "
         "connect-src 'self'; "
@@ -353,6 +372,26 @@ class VersionBody(BaseModel):
     xml: str = Field(min_length=1)
     controller: str = Field("", max_length=64)
     site: str = Field("", max_length=128)
+    clients: Literal["all", "wired", "none"] = "wired"
+    hide_offline: bool = True
+    unmanaged: bool = True
+    max_clients: int = Field(60, ge=0, le=500)
+    vlan: Optional[int] = Field(None, ge=1, le=4094)
+    labels: Literal["ports", "speeds", "none"] = "ports"
+    focus: str = Field("", max_length=256)
+    ports_on_devices: bool = True
+    exclude_devices: list[str] = Field(default_factory=list)
+    hide_ports: list[str] = Field(default_factory=list)
+    collapse_ports: list[str] = Field(default_factory=list)
+
+
+class ShareBody(BaseModel):
+    controller: str = Field("", max_length=64)
+    site: str = Field("", max_length=128)
+    label: str = Field("", max_length=120)
+    expiry_days: int = Field(7, ge=1, le=shares.MAX_EXPIRY_DAYS)
+    redact: bool = True
+    include_report: bool = True
     clients: Literal["all", "wired", "none"] = "wired"
     hide_offline: bool = True
     unmanaged: bool = True
@@ -459,12 +498,29 @@ async def _get_snapshot(
         return snapshot
 
 
+def _maybe_redact(snapshot: Snapshot, enabled: bool) -> Snapshot:
+    """Mask addresses, MACs and client names for a deliberately shared export."""
+    return redact_mod.redact_snapshot(snapshot, controller="hidden") if enabled else snapshot
+
+
 def _render(request: Request, snapshot: Snapshot, params: DiagramParams):
     graph = graph_mod.build_graph(snapshot, params.filters)
     icons.decorate(graph, getattr(request.app.state, "icon_pack", None))
     layout.layout_graph(graph)
     xml = drawio.emit_drawio(graph)
     return graph, xml
+
+
+def _branding(settings: Settings) -> dict[str, str]:
+    return {
+        "company": (settings.report_company or "").strip(),
+        "prepared_by": (settings.report_prepared_by or "").strip(),
+        "logo": report.logo_src(settings.report_logo or ""),
+    }
+
+
+def _report_data(snapshot: Snapshot, settings: Settings) -> dict:
+    return report.build_report(snapshot, branding=_branding(settings))
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -480,6 +536,9 @@ async def index(request: Request):
         "passwordMinLength": auth.MIN_PASSWORD_LENGTH,
         "versionRetention": settings.version_retention,
         "maxVersionMB": settings.max_version_mb,
+        "reportCompany": settings.report_company,
+        "reportPreparedBy": settings.report_prepared_by,
+        "shareMaxDays": shares.MAX_EXPIRY_DAYS,
     }
     return templates.TemplateResponse(
         request=request,
@@ -686,6 +745,65 @@ async def controller_sites(
     }
 
 
+@app.get("/api/preflight")
+async def controller_preflight(
+    request: Request,
+    controller: str = Query("", max_length=64),
+    site: str = Query("", max_length=128),
+    _user: auth.User = Depends(require_user),
+):
+    """Connection checklist used by the *Test connection* button."""
+    registry: ControllerRegistry = request.app.state.registry
+    try:
+        config = registry.config(controller)
+        client = registry.client(config.id)
+    except ControllerConfigError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    state: Optional[ControllerStatus] = None
+    try:
+        state = await client.status()
+    except Exception:  # status is diagnostic; never take the panel down
+        state = None
+
+    sites = []
+    sites_error = ""
+    try:
+        sites = await client.sites()
+    except AuthRequired:
+        sites_error = "Sign in to the controller to list its sites."
+    except ControllerError as exc:
+        sites_error = str(exc)
+    except Exception as exc:
+        sites_error = str(exc)
+
+    snapshot: Optional[Snapshot] = None
+    snapshot_error = ""
+    try:
+        snapshot = await _get_snapshot(request, config.id, site)
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, str) else "Controller request failed."
+        snapshot_error = detail
+    except Exception as exc:
+        snapshot_error = str(exc)
+
+    return preflight.assess(
+        controller=config,
+        status=state,
+        sites=sites,
+        sites_error=sites_error,
+        snapshot=snapshot,
+        snapshot_error=snapshot_error,
+        allow_insecure_tls=config.allow_insecure_tls,
+        icon_count=(
+            request.app.state.icon_pack.count()
+            if getattr(request.app.state, "icon_pack", None)
+            else 0
+        ),
+        login_available=isinstance(client, LegacyClient),
+    )
+
+
 @app.get("/api/topology")
 async def filter_topology(
     request: Request,
@@ -773,9 +891,11 @@ async def diagram(
     request: Request,
     params: DiagramParams = Depends(),
     refresh: bool = Query(False),
+    redact: bool = Query(False),
     _user: auth.User = Depends(require_user),
 ):
     snapshot = await _get_snapshot(request, params.controller, params.site, force=refresh)
+    snapshot = _maybe_redact(snapshot, redact)
     graph, xml = _render(request, snapshot, params)
     return {
         "xml": xml,
@@ -796,9 +916,11 @@ async def download(
     request: Request,
     params: DiagramParams = Depends(),
     refresh: bool = Query(False),
+    redact: bool = Query(False),
     _user: auth.User = Depends(require_user),
 ):
     snapshot = await _get_snapshot(request, params.controller, params.site, force=refresh)
+    snapshot = _maybe_redact(snapshot, redact)
     _graph, xml = _render(request, snapshot, params)
     filename = _filename(snapshot.site_name or snapshot.site)
     return Response(
@@ -813,9 +935,11 @@ async def preview_svg(
     request: Request,
     params: DiagramParams = Depends(),
     refresh: bool = Query(False),
+    redact: bool = Query(False),
     _user: auth.User = Depends(require_user),
 ):
     snapshot = await _get_snapshot(request, params.controller, params.site, force=refresh)
+    snapshot = _maybe_redact(snapshot, redact)
     graph, _xml = _render(request, snapshot, params)
     return Response(
         content=preview.emit_svg(graph, theme=params.theme),
@@ -828,23 +952,26 @@ async def preview_svg(
 async def site_report(
     request: Request,
     refresh: bool = Query(False),
+    redact: bool = Query(False),
     scope: ScopeParams = Depends(),
     _user: auth.User = Depends(require_user),
 ):
     snapshot = await _get_snapshot(request, scope.controller, scope.site, force=refresh)
-    return report.build_report(snapshot)
+    return _report_data(_maybe_redact(snapshot, redact), request.app.state.settings)
 
 
 @app.get("/api/report.md")
 async def site_report_markdown(
     request: Request,
     refresh: bool = Query(False),
+    redact: bool = Query(False),
     scope: ScopeParams = Depends(),
     _user: auth.User = Depends(require_user),
 ):
     snapshot = await _get_snapshot(request, scope.controller, scope.site, force=refresh)
+    snapshot = _maybe_redact(snapshot, redact)
     return Response(
-        content=report.to_markdown(report.build_report(snapshot)),
+        content=report.to_markdown(_report_data(snapshot, request.app.state.settings)),
         media_type="text/markdown; charset=utf-8",
         headers={
             "Content-Disposition": f'attachment; filename="{report.filename(snapshot, "md")}"'
@@ -856,16 +983,283 @@ async def site_report_markdown(
 async def site_report_html(
     request: Request,
     refresh: bool = Query(False),
+    redact: bool = Query(False),
     scope: ScopeParams = Depends(),
     _user: auth.User = Depends(require_user),
 ):
     snapshot = await _get_snapshot(request, scope.controller, scope.site, force=refresh)
+    snapshot = _maybe_redact(snapshot, redact)
     return Response(
-        content=report.to_html(report.build_report(snapshot)),
+        content=report.to_html(
+            _report_data(snapshot, request.app.state.settings),
+            nonce=getattr(request.state, "csp_nonce", ""),
+        ),
         media_type="text/html; charset=utf-8",
         headers={
             "Content-Disposition": f'attachment; filename="{report.filename(snapshot, "html")}"'
         },
+    )
+
+
+@app.get("/api/handover.zip")
+async def handover_pack(
+    request: Request,
+    params: DiagramParams = Depends(),
+    redact: bool = Query(False),
+    _user: auth.User = Depends(require_user),
+):
+    """Zip with the diagram, preview, branded report, CSVs and metadata."""
+    settings: Settings = request.app.state.settings
+    snapshot = await _get_snapshot(request, params.controller, params.site)
+    snapshot = _maybe_redact(snapshot, redact)
+    graph, xml = _render(request, snapshot, params)
+    payload = handover.build_pack(
+        snapshot,
+        graph,
+        xml,
+        _report_data(snapshot, settings),
+        app_version=__version__,
+    )
+    filename = handover.filename(snapshot)
+    return Response(
+        content=payload,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+# -- read-only shares --------------------------------------------------
+
+
+def _filters_from_share(body: ShareBody) -> graph_mod.Filters:
+    return graph_mod.Filters(
+        clients=body.clients,
+        hide_offline=body.hide_offline,
+        unmanaged=body.unmanaged,
+        max_clients=body.max_clients,
+        vlan=body.vlan,
+        labels=body.labels,
+        focus=body.focus,
+        ports_on_devices=body.ports_on_devices,
+        exclude_devices=body.exclude_devices,
+        hide_ports=body.hide_ports,
+        collapse_ports=body.collapse_ports,
+    )
+
+
+def _share_json(
+    row: dict,
+    *,
+    store: Store,
+    base_url: str = "",
+) -> dict:
+    state = shares.public_state(row)
+    token = shares.token_for(store, row["id"], float(row["expires_at"])) if state == "active" else ""
+    path = f"/share/{token}" if token else ""
+    return {
+        "id": row["id"],
+        "label": row.get("label") or "",
+        "controller": row.get("controller") or "",
+        "site": row.get("site") or "",
+        "site_name": row.get("site_name") or "",
+        "redact": bool(row.get("redact")),
+        "include_report": bool(row.get("include_report")),
+        "created_at": versions.iso_from_epoch(row.get("created_at")),
+        "created_label": time.strftime("%d %b %Y", time.localtime(row["created_at"]))
+        if row.get("created_at")
+        else "",
+        "expires_at": versions.iso_from_epoch(row.get("expires_at")),
+        "expires_label": time.strftime("%d %b %Y", time.localtime(row["expires_at"]))
+        if row.get("expires_at")
+        else "",
+        "created_by_name": row.get("created_by_name") or "",
+        "views": int(row.get("views") or 0),
+        "last_viewed_at": versions.iso_from_epoch(row.get("last_viewed_at"))
+        if row.get("last_viewed_at")
+        else None,
+        "state": state,
+        "path": path,
+        "url": (base_url.rstrip("/") + path) if base_url and path else path,
+    }
+
+
+def _shared_record(request: Request, token: str) -> dict:
+    store: Store = request.app.state.store
+    parsed = shares.parse_token(store, token)
+    if not parsed:
+        raise HTTPException(status_code=404, detail="This link is not valid.")
+    share_id, expires_at = parsed
+    row = store.get_share(share_id)
+    if not row or int(row.get("expires_at") or 0) != int(expires_at):
+        raise HTTPException(status_code=404, detail="This link is not valid.")
+    state = shares.public_state(row)
+    if state == "revoked":
+        raise HTTPException(status_code=410, detail="This link was revoked by its owner.")
+    if state == "expired":
+        raise HTTPException(status_code=410, detail="This link has expired.")
+    return row
+
+
+@app.post("/api/shares", status_code=201)
+async def create_share(
+    request: Request,
+    body: ShareBody,
+    user: auth.User = Depends(require_csrf),
+):
+    _require_editor(user)
+    settings: Settings = request.app.state.settings
+    store: Store = request.app.state.store
+    try:
+        controller_id, _resolved_site = _scope(request, body.controller, body.site)
+    except ControllerConfigError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    snapshot = await _get_snapshot(request, controller_id, body.site)
+    filters = _filters_from_share(body)
+    source = _maybe_redact(snapshot, body.redact)
+    graph = graph_mod.build_graph(source, filters)
+    icons.decorate(graph, getattr(request.app.state, "icon_pack", None))
+    layout.layout_graph(graph)
+    xml = drawio.emit_drawio(graph)
+    svg = preview.emit_svg(graph, theme="light")
+    report_data = _report_data(source, settings)
+    if not body.include_report:
+        # Keep the cover and headline metrics, drop the detailed tables that
+        # contain client and configuration data.
+        report_data = {
+            key: report_data[key]
+            for key in ("meta", "cover", "branding", "score", "summary", "warnings")
+            if key in report_data
+        }
+        report_data["sections"] = []
+        report_data["charts"] = []
+        report_data["recommendations"] = []
+        report_data["toc"] = []
+        report_data["executive_summary"] = []
+
+    now = time.time()
+    expires_at = shares.expiry_from_days(body.expiry_days)
+    share_id = shares.new_id()
+    record = {
+        "id": share_id,
+        "controller": controller_id,
+        "site": snapshot.site,
+        "site_name": snapshot.site_name,
+        "label": (body.label or "").strip()[:120],
+        "filters": json.dumps(versions.scope_key(filters)),
+        "redact": int(bool(body.redact)),
+        "include_report": int(bool(body.include_report)),
+        "xml": xml,
+        "svg": svg,
+        "report_json": json.dumps(report_data),
+        "revision": versions.snapshot_revision(snapshot),
+        "generated_at": snapshot.generated_at.isoformat(),
+        "created_at": now,
+        "created_by": user.id or None,
+        "created_by_name": user.username,
+        "expires_at": expires_at,
+        "revoked": 0,
+        "views": 0,
+        "last_viewed_at": 0.0,
+    }
+    saved = store.create_share(record)
+    base_url = str(request.base_url)
+    return {"share": _share_json(saved, store=store, base_url=base_url)}
+
+
+@app.get("/api/shares")
+async def list_shares(
+    request: Request,
+    scope: ScopeParams = Depends(),
+    user: auth.User = Depends(require_user),
+):
+    store: Store = request.app.state.store
+    try:
+        controller_id, site_id = _scope(request, scope.controller, scope.site)
+    except ControllerConfigError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    rows = store.list_shares(controller=controller_id, site=site_id or None)
+    base_url = str(request.base_url)
+    return {
+        "shares": [_share_json(row, store=store, base_url=base_url) for row in rows],
+        "can_edit": user.can_edit,
+    }
+
+
+@app.delete("/api/shares/{share_id}")
+async def revoke_share(
+    request: Request,
+    share_id: str,
+    user: auth.User = Depends(require_csrf),
+):
+    _require_editor(user)
+    if not request.app.state.store.revoke_share(share_id):
+        raise HTTPException(status_code=404, detail="Share not found.")
+    return {"ok": True}
+
+
+@app.get("/share/{token}/diagram.svg")
+async def shared_diagram(request: Request, token: str):
+    row = _shared_record(request, token)
+    return Response(
+        content=row.get("svg") or "",
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/share/{token}.drawio")
+async def shared_drawio(request: Request, token: str):
+    row = _shared_record(request, token)
+    filename = _filename(row.get("site_name") or row.get("site") or "topology")
+    return Response(
+        content=row.get("xml") or "",
+        media_type="application/xml; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/share/{token}", response_class=HTMLResponse)
+async def shared_page(request: Request, token: str):
+    row = _shared_record(request, token)
+    request.app.state.store.record_share_view(row["id"], time.time())
+    data = json.loads(row.get("report_json") or "{}")
+    return templates.TemplateResponse(
+        request=request,
+        name="share.html",
+        context={
+            "share": _share_json(row, store=request.app.state.store),
+            "token": token,
+            "data": data,
+            "version": __version__,
+            "nonce": getattr(request.state, "csp_nonce", ""),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/share/{token}/report.md")
+async def shared_report_markdown(request: Request, token: str):
+    row = _shared_record(request, token)
+    if not row.get("include_report"):
+        raise HTTPException(status_code=404, detail="The report was not included in this link.")
+    data = json.loads(row.get("report_json") or "{}")
+    return Response(
+        content=report.to_markdown(data),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="unimapper-report.md"'},
+    )
+
+
+@app.get("/share/{token}/report.html")
+async def shared_report_html(request: Request, token: str):
+    row = _shared_record(request, token)
+    if not row.get("include_report"):
+        raise HTTPException(status_code=404, detail="The report was not included in this link.")
+    data = json.loads(row.get("report_json") or "{}")
+    return Response(
+        content=report.to_html(data, nonce=getattr(request.state, "csp_nonce", "")),
+        media_type="text/html; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -1001,6 +1395,13 @@ def _filters_from_version(body: VersionBody) -> graph_mod.Filters:
 def _summary(row: dict) -> dict:
     data = dict(row)
     data.pop("xml", None)
+    if "facts" in data:
+        raw = data.pop("facts")
+        try:
+            parsed = json.loads(raw or "{}")
+        except (TypeError, ValueError):
+            parsed = {}
+        data["has_facts"] = bool(parsed.get("devices"))
     data["created_at_iso"] = versions.iso_from_epoch(data.get("created_at"))
     return data
 
@@ -1074,6 +1475,7 @@ async def save_version(
         "name": name,
         "note": note,
         "xml": body.xml,
+        "facts": json.dumps(facts.snapshot_facts(snapshot)),
         "revision": versions.snapshot_revision(snapshot),
         "topology_at": snapshot.generated_at.isoformat(),
         "created_at": time.time(),
@@ -1105,6 +1507,72 @@ async def download_version(
         media_type="application/xml; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def _version_facts(row: dict) -> dict:
+    try:
+        return json.loads(row.get("facts") or "{}")
+    except (TypeError, ValueError):
+        return {}
+
+
+@app.get("/api/versions/{version_id}/diff")
+async def version_diff(
+    request: Request,
+    version_id: str,
+    against: str = Query("", max_length=64),
+    _user: auth.User = Depends(require_user),
+):
+    """What changed between a saved diagram and either another save or now."""
+    store: Store = request.app.state.store
+    row = store.get_version(version_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Version not found.")
+    if against:
+        other = store.get_version(against)
+        if not other:
+            raise HTTPException(status_code=404, detail="The comparison version was not found.")
+        if not _version_facts(other):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "The comparison version was saved before change tracking. "
+                    "Save a new version to compare against."
+                ),
+            )
+        result = facts.diff(_version_facts(other), _version_facts(row))
+        result.update(
+            {
+                "site": row.get("site_name") or row.get("site") or "",
+                "version": _summary(row),
+                "against": _summary(other),
+                "generated_at": None,
+            }
+        )
+        return result
+
+    try:
+        snapshot = await _get_snapshot(
+            request,
+            row.get("controller") or None,
+            row.get("site") or None,
+        )
+    except HTTPException as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Could not read the current topology: {exc.detail}",
+        ) from exc
+    result = facts.diff(_version_facts(row), facts.snapshot_facts(snapshot))
+    result.update(
+        {
+            "site": snapshot.site_name,
+            "version": _summary(row),
+            "against": None,
+            "generated_at": snapshot.generated_at.isoformat(),
+            "current_revision": versions.snapshot_revision(snapshot),
+        }
+    )
+    return result
 
 
 @app.get("/api/versions/{version_id}")

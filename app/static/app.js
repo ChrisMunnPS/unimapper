@@ -2230,7 +2230,7 @@
       if (cfg.embed) reloadDrawio();
     });
 
-    $("generateBtn").addEventListener("click", () => loadDiagram(false));
+    $("generateBtn").addEventListener("click", () => loadDiagram(true));
     $("reportBtn").addEventListener("click", () => openReport(false));
     $("redactExports").addEventListener("change", async () => {
       $("redactBadge").classList.toggle("hidden", !$("redactExports").checked);

@@ -4,6 +4,20 @@ All notable changes to UniMapper are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- draw.io now paints links behind device, client and LLDP-discovered cards, so
+  a connector can no longer cross over a card in the exported or embedded
+  diagram.
+- **Generate diagram** now bypasses the 45-second snapshot cache, matching
+  **Refresh inventory**, so a client or device removed in UniFi disappears on
+  the next click.
+- The official integration API lists known clients; an explicit offline or
+  disconnected status is now honoured by **Hide offline** instead of marking
+  every client online.
+
 ## [0.12.0] - 2026-12-15
 
 ### Added

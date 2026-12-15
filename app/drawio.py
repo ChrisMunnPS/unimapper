@@ -88,10 +88,13 @@ def _emit_diagram(parent: ET.Element, graph: Graph, name: str, diagram_id: str) 
     ET.SubElement(root, "mxCell", {"id": "0"})
     ET.SubElement(root, "mxCell", {"id": "1", "parent": "0"})
 
-    for node in graph.nodes:
-        _emit_node(root, node)
+    # draw.io paints cells in document order. Emit edges first so every device,
+    # client and LLDP-discovered card sits above the link lines, matching the
+    # SVG preview instead of letting connectors cross over the cards.
     for edge in graph.edges:
         _emit_edge(root, edge, graph)
+    for node in graph.nodes:
+        _emit_node(root, node)
     if graph.legend:
         legend_x = max(24.0, (width - legend.WIDTH) / 2)
         legend.emit_drawio(root, legend_x, content_height + 8)

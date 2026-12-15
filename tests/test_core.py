@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.collect import client_from_integration
 from app.controllers.demo import demo_snapshot
 from app.drawio import emit_drawio
 from app.graph import INTERNET_ID, Filters, build_graph
@@ -170,6 +171,18 @@ class DrawioTests(unittest.TestCase):
             self.assertIn(edge.get("source"), all_ids)
             self.assertIn(edge.get("target"), all_ids)
 
+    def test_edges_are_painted_behind_cards(self):
+        root = ET.fromstring(emit_drawio(build()))
+        order = [
+            "edge" if cell.get("edge") == "1" else "node"
+            for cell in root.iter("mxCell")
+            if (cell.get("edge") == "1" or cell.get("vertex") == "1")
+            and not (cell.get("id") or "").startswith("legend:")
+        ]
+        self.assertIn("edge", order)
+        self.assertLess(order.index("edge"), order.index("node"))
+        self.assertNotIn("edge", order[order.index("node") :])
+
     def test_port_cells_are_parented_to_devices(self):
         graph = build()
         root = ET.fromstring(emit_drawio(graph))
@@ -210,6 +223,21 @@ class DrawioTests(unittest.TestCase):
         }
         self.assertIn("10.0.0.2 · Port 1", labels[nodes["SW-Core"].id])
         self.assertIn("10.0.20.21 · Port 2", labels[nodes["cam-front"].id])
+
+
+class CollectTests(unittest.TestCase):
+    def test_integration_client_online_status_is_honoured(self):
+        self.assertFalse(
+            client_from_integration({"mac": "aa", "status": "OFFLINE"}).online
+        )
+        self.assertFalse(
+            client_from_integration({"mac": "aa", "connected": False}).online
+        )
+        self.assertTrue(
+            client_from_integration({"mac": "aa", "online": True}).online
+        )
+        # Unknown shape keeps the previous behaviour: active by default.
+        self.assertTrue(client_from_integration({"mac": "aa"}).online)
 
 
 class PreviewTests(unittest.TestCase):

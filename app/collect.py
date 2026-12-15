@@ -905,6 +905,18 @@ def device_from_integration(raw: dict) -> Device:
     )
 
 
+def _integration_client_online(raw: dict) -> bool:
+    # The official integration API can list known-but-disconnected clients.
+    # Honour an explicit status when present so "hide offline" works there too.
+    for key in ("online", "isOnline", "connected", "isConnected"):
+        if key in raw and raw[key] is not None:
+            return as_bool(raw[key])
+    status = str(raw.get("status") or raw.get("state") or "").strip().upper()
+    if status in ("OFFLINE", "DISCONNECTED", "INACTIVE", "0", "FALSE"):
+        return False
+    return True
+
+
 def client_from_integration(raw: dict) -> Client:
     return Client(
         mac=str(raw.get("mac") or raw.get("macAddress") or "").lower(),
@@ -917,7 +929,7 @@ def client_from_integration(raw: dict) -> Client:
         essid=str(raw.get("essid") or raw.get("wifiName") or ""),
         signal=as_dbm(raw.get("signal")),
         vlan=as_int(raw.get("vlan"), 0) or None,
-        online=True,
+        online=_integration_client_online(raw),
     )
 
 

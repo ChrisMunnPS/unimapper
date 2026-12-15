@@ -10,7 +10,7 @@ The app ships with a demo site, so it runs before you connect anything. It has a
 
 [![CI](https://github.com/ChrisMunnPS/unimapper/actions/workflows/ci.yml/badge.svg)](https://github.com/ChrisMunnPS/unimapper/actions/workflows/ci.yml)
 ![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
-![version](https://img.shields.io/badge/version-0.11.0-16a34a)
+![version](https://img.shields.io/badge/version-0.12.0-16a34a)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 
 ## Quick start (demo)
@@ -165,14 +165,15 @@ login per controller; API-key controllers skip that dialog.
 - **Focus** — keeps the path from the gateway to a device/client plus everything below it. Great for tracing one run.
 - **Legend** — the diagram carries a theme-aware key for link media, wireless/LLDP dashes, switch port states and port roles (trunk, access VLAN, LAG, STP blocked, disabled). Turn it off when you want a bare drawing.
 - **Redact** — masks IPv4 addresses, MAC addresses and client hostnames across the diagram itself, the on-screen report, SVG/PNG previews, downloads and the handover pack. Placeholders are stable in the view, so ports and links remain readable. Use it before screen-sharing, screenshots or sending a diagram to someone outside the operations team. The header shows a **Redacted view** badge while it is on.
+- **Pages** — the `.drawio` file contains the **Topology** page plus **VLANs**, **Wi-Fi**, **Locations** and **Clients** pages when the controller exposes that data. VLAN pages map each VLAN to the switches that carry it (access vs trunk ports), Wi-Fi pages map SSIDs to the APs serving them, Locations groups devices by your building/rack tags, and the Clients page is a complete inventory grid that ignores the max-clients limit.
 - **Theme** — the sun/moon button switches light/dark; the first visit follows the OS preference and the choice is stored in `localStorage`.
 - **Live** — off by default; choose 30 seconds, 1 minute or 5 minutes to refresh for a NOC display. The header shows the last update and the next refresh, pauses while the tab is hidden, and calls out devices that appeared, went offline, came back or disappeared since the previous tick. The choice is remembered per browser.
 
 Buttons:
 
 - **Test connection** — runs an in-app checklist for the selected controller: auth mode, session/API key, transport and TLS, visible sites, inventory counts, artwork and the next step. It never prints credentials.
-- **Download .drawio** — plain, uncompressed XML (diffable in git).
-- **Download handover pack** — one zip with the diagram, SVG preview, branded report (HTML + Markdown), inventory CSVs and a metadata JSON file.
+- **Download .drawio** — plain, uncompressed XML (diffable in git), with Topology, VLAN, Wi-Fi, location and client pages.
+- **Download handover pack** — one zip with the multi-page diagram, SVG preview, branded report (HTML + Markdown), inventory CSVs and a metadata JSON file.
 - **Share read-only link** — creates a stable, expiring link to a redacted snapshot with its own public page (see below).
 - **Export PNG from draw.io** — asks the embedded editor to export `xmlpng`.
 - **Refresh inventory** — bypasses the snapshot cache.
@@ -259,8 +260,14 @@ Legacy controllers are asked for `wlanconf`, `firewallrule`, `firewallgroup`, `f
 - **Switching detail on the ports**: trunks carry a blue cap, access ports show a VLAN colour band, LAG members carry a teal band, STP-blocked ports get a red outline and disabled ports are dashed/greyed. Uplink edges inside a LAG are thicker and teal; an STP-blocked uplink is dashed red.
 - Uplink labels with port, speed, PoE and LAG name; dashed blue for wireless mesh, dotted grey for LLDP.
 - Clients as small cards attached to their switch port or AP. If two clients share a hostname (a VM and a physical box, or a stale controller record), each label gets a short IP or MAC suffix and a warning explains that they are separate MAC addresses.
+- **Aggregation instead of dropping clients**: once the max-clients limit is reached, the remaining clients collapse into one card per switch port (or per AP), labelled with the count and VLANs. The Clients page still lists every client individually.
 - A theme-aware legend for link media, wireless/LLDP dashes, port states and port roles (optional).
 - Device tooltips with model, firmware, MAC, load, temperature, PoE draw, update state, tags, port-role counts and online state.
+- **Additional draw.io pages** built from the same snapshot and filters: **VLANs** (VLAN → device access/trunk counts), **Wi-Fi** (SSID → serving APs with client counts), **Locations** (building/rack → devices) and **Clients** (searchable inventory grid). Redaction applies to every page.
+
+### Building and rack tags
+
+UniFi does not expose floor or rack fields, so UniMapper uses UniFi device tags and a small, explicit convention: tag a device `building:HQ` (or `bldg:HQ`) and/or `rack:R12`. The generated **Locations** page groups those devices under the matching building and rack cards, and a device can appear under both. Prefixes are case-insensitive and `/` works as well as `:`. Every other tag is left alone. The page is omitted when no visible device carries a location tag, so sites that do not use the convention see no extra clutter.
 
 All shapes are native draw.io primitives, so files stay editable. Device artwork is optional and embedded into the file as data URIs (see below), so an exported `.drawio` remains self-contained. Wide client/device branches wrap into rows (1800 px by default), so a 40-client site stays a readable block instead of an 8,000 px strip.
 
@@ -403,23 +410,25 @@ tests/
 
 Diagram query parameters: `controller`, `site`, `clients=all|wired|none`, `labels=ports|speeds|none`, `ports_on_devices`, `hide_offline`, `unmanaged`, `max_clients`, `vlan`, `focus`, `exclude_devices`, `hide_ports`, `collapse_ports`, `legend`, `redact=1`, `refresh`, `theme=light|dark` (preview only). Reports and the handover pack accept `redact=1` too, so a screenshot, PDF or zip can be produced without exposing addresses, MACs or client names.
 
+`GET /api/diagram`, `GET /api/diagram.drawio`, saved versions, share downloads and the handover pack return a multi-page `mxfile`: **Topology**, then **VLANs**, **Wi-Fi**, **Locations** and **Clients** when that data exists. The SVG preview stays a single topology page.
+
 ## Tests
 
 ```powershell
 python -m unittest discover -s tests -v
 ```
 
-The core pipeline (normalisation, graph/filters/focus, layout, XML and SVG) is dependency-free and covered by these tests, including drift diffing, redaction, share tokens, handover packs, branding and preflight assessment.
+The core pipeline (normalisation, graph/filters/focus, layout, XML and SVG) is dependency-free and covered by these tests, including extra diagram pages, client aggregation, drift diffing, redaction, share tokens, handover packs, branding and preflight assessment.
 
 ## Known limitations / next steps
 
 - The legacy API is undocumented and can change between releases; keep the adapter isolated.
 - Controller clients are created lazily and the `controllers.json` file is read at startup; restart after editing it.
-- One physical page per diagram. VLAN/WLAN/client pages and building groups are next.
-- Layout is a tidy tree; redundant links are drawn but do not influence ranking. ELK is a drop-in upgrade behind `layout.py`.
+- One physical topology page plus VLAN, Wi-Fi, location and client pages. Rack containers on the topology canvas and per-VLAN sub-pages are next; location tags currently drive the Locations page.
+- Layout is a tidy tree with port-ordered child packing; redundant links are drawn but do not influence ranking. ELK-style crossing minimisation is the next layout upgrade.
 - Diagram edits are saved as **versions** in SQLite when you use **Save current diagram** or **Upload edited .drawio**. Edits that are only in the browser are still lost when the tab closes, so save before you leave.
 - Icons are generic primitives unless you supply an operator icon pack. UniMapper bundles no Ubiquiti trademarks; without `ICONS_DIR` the diagram uses the drawn panels.
-- Client limits keep large sites readable; aggregation nodes are planned.
+- Client limits keep large sites readable; overflow clients now aggregate by attachment port, and the Clients page lists all of them.
 - Report completeness depends on firmware: Wi-Fi, firewall and health sections are empty when the controller does not expose those endpoints.
 - CPU, memory, temperature, PoE budget and update state are model-dependent; a device that does not report a value shows `—` rather than an estimate. Firmware update availability is only shown when the controller exposes upgrade metadata for that device.
 - The report health score is a deterministic heuristic over the automated support checks, not a guarantee of network security or performance. Use it to prioritise a manual review.

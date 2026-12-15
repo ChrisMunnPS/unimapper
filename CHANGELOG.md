@@ -4,6 +4,45 @@ All notable changes to UniMapper are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-12-15
+
+### Added
+
+- **Multi-page draw.io export.** The `.drawio` file now contains a **Topology**
+  page plus derived pages built from the same snapshot and filters:
+  - **VLANs** maps every VLAN to the devices that carry it, labelled with access
+    and trunk port counts, network name, subnet and client count.
+  - **Wi-Fi** maps SSIDs to the APs serving them, with security, band, VLAN and
+    client counts, including SSIDs seen only in client data.
+  - **Locations** groups devices by UniFi tags using the convention
+    `building:<name>`/`bldg:<name>` and `rack:<name>`. A device can belong to a
+    building and a rack; `/` works as well as `:`. The page is omitted when no
+    device carries a location tag.
+  - **Clients** is a full inventory grid with IP, MAC, VLAN, switch/AP, port,
+    SSID, signal and online state. It ignores the topology page's max-clients
+    limit, so nothing is missing from a handover pack.
+  - Every page is native, editable draw.io and redaction applies to all pages.
+  - The embedded editor, saved versions, share downloads and handover packs use
+    the same multi-page document.
+
+### Changed
+
+- **Client overflow now aggregates instead of disappearing.** When the
+  max-clients limit is reached, remaining clients collapse into one summary card
+  per switch port (or per AP for Wi-Fi) with a count and VLANs. The warning names
+  how many clients were grouped and points at the Clients page for the full list.
+- Device scope (including downstream exclusions) is now shared between the
+  topology and the extra pages, so hiding a device hides it everywhere.
+
+### Fixed
+
+- Page title cards no longer inherit a meaningless device tooltip.
+- Wi-Fi and VLAN links always anchor on the left/right edges, so column pages
+  route cleanly even when cards sit at different heights.
+- The duplicate-hostname warning now tells operators that both clients may be
+  real devices, and to verify them in their UniFi console and remove any stale
+  client record, instead of assuming a stale record.
+
 ## [0.11.0] - 2026-12-14
 
 ### Added

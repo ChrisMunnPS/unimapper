@@ -27,6 +27,7 @@ from app import (
     handover,
     icons,
     layout,
+    pages,
     preflight,
     preview,
     redact as redact_mod,
@@ -43,7 +44,7 @@ from app.controllers.base import AuthRequired, ControllerError, ControllerStatus
 from app.controllers.factory import build_controller
 from app.controllers.legacy import LegacyClient
 from app.controllers.registry import ControllerConfigError, ControllerRegistry, load_controllers
-from app.models import Snapshot
+from app.models import Graph, Snapshot
 from app.store import Store
 
 logger = logging.getLogger("unimapper")
@@ -503,11 +504,29 @@ def _maybe_redact(snapshot: Snapshot, enabled: bool) -> Snapshot:
     return redact_mod.redact_snapshot(snapshot, controller="hidden") if enabled else snapshot
 
 
-def _render(request: Request, snapshot: Snapshot, params: DiagramParams):
+def _extra_pages(snapshot: Snapshot, filters: graph_mod.Filters) -> list[tuple[str, Graph]]:
+    """Build derived pages, never letting a page bug break the topology."""
+    try:
+        return pages.build_pages(snapshot, filters)
+    except Exception:
+        logger.exception("Could not build extra diagram pages")
+        return []
+
+
+def _render(
+    request: Request,
+    snapshot: Snapshot,
+    params: DiagramParams,
+    include_pages: bool = True,
+):
     graph = graph_mod.build_graph(snapshot, params.filters)
     icons.decorate(graph, getattr(request.app.state, "icon_pack", None))
     layout.layout_graph(graph)
-    xml = drawio.emit_drawio(graph)
+    if not include_pages:
+        return graph, drawio.emit_drawio(graph, "Topology")
+    xml = drawio.emit_drawio_pages(
+        [("Topology", graph), *_extra_pages(snapshot, params.filters)]
+    )
     return graph, xml
 
 
@@ -940,7 +959,7 @@ async def preview_svg(
 ):
     snapshot = await _get_snapshot(request, params.controller, params.site, force=refresh)
     snapshot = _maybe_redact(snapshot, redact)
-    graph, _xml = _render(request, snapshot, params)
+    graph, _xml = _render(request, snapshot, params, include_pages=False)
     return Response(
         content=preview.emit_svg(graph, theme=params.theme),
         media_type="image/svg+xml",
@@ -1119,7 +1138,9 @@ async def create_share(
     graph = graph_mod.build_graph(source, filters)
     icons.decorate(graph, getattr(request.app.state, "icon_pack", None))
     layout.layout_graph(graph)
-    xml = drawio.emit_drawio(graph)
+    xml = drawio.emit_drawio_pages(
+        [("Topology", graph), *_extra_pages(source, filters)]
+    )
     svg = preview.emit_svg(graph, theme="light")
     report_data = _report_data(source, settings)
     if not body.include_report:

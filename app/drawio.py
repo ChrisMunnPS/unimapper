@@ -26,10 +26,18 @@ _WAN_STYLES = {
 
 
 def emit_drawio(graph: Graph, diagram_name: str | None = None) -> str:
-    width = max(850, int(round(graph.width or 850)))
-    content_height = max(600, int(round(graph.height or 600)))
-    height = content_height + (16 + int(legend.HEIGHT) if graph.legend else 0)
+    """Emit a one-page draw.io document (the topology preview/export)."""
+    return emit_drawio_pages([(diagram_name or graph.title or "UniFi topology", graph)])
 
+
+def emit_drawio_pages(pages: Iterable[tuple[str, Graph]]) -> str:
+    """Emit an ``mxfile`` with one editable page per graph.
+
+    draw.io stores pages as sibling ``<diagram>`` elements, so adding VLAN,
+    Wi-Fi and client pages needs no external references and every page remains
+    editable in the same document.
+    """
+    page_list = list(pages)
     mxfile = ET.Element(
         "mxfile",
         {
@@ -39,11 +47,21 @@ def emit_drawio(graph: Graph, diagram_name: str | None = None) -> str:
             "type": "device",
         },
     )
-    diagram = ET.SubElement(
-        mxfile,
-        "diagram",
-        {"id": _diagram_id(graph.title), "name": diagram_name or (graph.title or "UniFi topology")},
-    )
+    used: set[str] = set()
+    for index, (name, graph) in enumerate(page_list):
+        page_name = name or graph.title or f"Page {index + 1}"
+        diagram_id = _unique_diagram_id(page_name, used)
+        _emit_diagram(mxfile, graph, page_name, diagram_id)
+    ET.indent(mxfile, space="  ")
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(mxfile, encoding="unicode")
+
+
+def _emit_diagram(parent: ET.Element, graph: Graph, name: str, diagram_id: str) -> None:
+    width = max(850, int(round(graph.width or 850)))
+    content_height = max(600, int(round(graph.height or 600)))
+    height = content_height + (16 + int(legend.HEIGHT) if graph.legend else 0)
+
+    diagram = ET.SubElement(parent, "diagram", {"id": diagram_id, "name": name})
     model = ET.SubElement(
         diagram,
         "mxGraphModel",
@@ -78,13 +96,21 @@ def emit_drawio(graph: Graph, diagram_name: str | None = None) -> str:
         legend_x = max(24.0, (width - legend.WIDTH) / 2)
         legend.emit_drawio(root, legend_x, content_height + 8)
 
-    ET.indent(mxfile, space="  ")
-    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(mxfile, encoding="unicode")
-
 
 def _diagram_id(title: str) -> str:
     raw = "".join(ch.lower() if ch.isalnum() else "-" for ch in (title or "topology"))
     return raw.strip("-") or "topology"
+
+
+def _unique_diagram_id(title: str, used: set[str]) -> str:
+    base = _diagram_id(title)
+    candidate = base
+    index = 2
+    while candidate in used:
+        candidate = f"{base}-{index}"
+        index += 1
+    used.add(candidate)
+    return candidate
 
 
 def _emit_node(root: ET.Element, node: Node) -> None:
@@ -445,6 +471,12 @@ def _emit_edge(root: ET.Element, edge: Edge, graph: Graph) -> None:
 
 
 def _anchors(source: Node, target: Node, edge: Edge) -> tuple[float, float, float, float]:
+    if edge.meta.get("horizontal"):
+        # Column pages (VLANs, Wi-Fi) always connect right-to-left, even when
+        # the two cards sit at different heights.
+        if source.x <= target.x:
+            return 1.0, 0.5, 0.0, 0.5
+        return 0.0, 0.5, 1.0, 0.5
     if source.kind == "internet" and target.kind == "gateway":
         # Land the WAN link on the blue WAN port, not the middle of the chassis.
         wan = (panels.GATEWAY_WAN_X + panels.GATEWAY_WAN_WIDTH / 2) / max(1.0, target.width)
@@ -477,6 +509,8 @@ def _edge_colour(kind: str) -> str:
         "wireless": "#0ea5e9",
         "lldp": "#94a3b8",
         "client": "#64748b",
+        "vlan": "#6366f1",
+        "location": "#f59e0b",
     }.get(kind, "#475569")
 
 
@@ -490,6 +524,8 @@ def _edge_extras(kind: str) -> str:
 
 def _label_html(node: Node) -> str:
     name = html.escape(node.label or "")
+    if node.kind in ("section", "note"):
+        return name
     if node.kind == "internet":
         if not node.sublabel:
             return f"<b>{name}</b>"
@@ -511,6 +547,10 @@ def _label_html(node: Node) -> str:
 
 def _tooltip(node: Node) -> str:
     meta = node.meta or {}
+    if node.kind in ("section", "note"):
+        return ""
+    if meta.get("tooltip"):
+        return str(meta["tooltip"])
     if node.kind == "internet":
         bits = ["WAN edge"]
         if meta.get("wan_status"):
@@ -541,8 +581,13 @@ def _tooltip(node: Node) -> str:
         if meta.get("aggregate"):
             names = ", ".join(meta.get("names") or [])
             vlans = ", ".join(str(v) for v in meta.get("vlans") or [])
+            if meta.get("wired", True):
+                where = f"port {meta.get('port')}" if meta.get("port") else "wired"
+            else:
+                essids = ", ".join(meta.get("essids") or [])
+                where = "wireless" + (f" on {essids}" if essids else "")
             bits = [
-                f"{meta.get('count', 0)} clients on port {meta.get('port')}",
+                f"{meta.get('count', 0)} clients {where}",
                 f"VLANs {vlans}" if vlans else "",
                 f"e.g. {names}" if names else "",
             ]
@@ -632,6 +677,36 @@ def _node_style(node: Node) -> str:
         return faceplate.replace("fontSize=12", "fontSize=11") + "rounded=1;fillColor=#111827;strokeColor=#0f172a;"
     if node.kind == "nvr":
         return faceplate.replace("fontSize=12", "fontSize=11") + "rounded=1;fillColor=#1e293b;strokeColor=#0f172a;"
+    if node.kind == "vlan":
+        return (
+            "rounded=1;whiteSpace=wrap;html=1;fillColor=#eef2ff;strokeColor=#6366f1;"
+            "strokeWidth=2;fontColor=#312e81;fontSize=11;"
+        )
+    if node.kind == "wlan":
+        return (
+            "rounded=1;whiteSpace=wrap;html=1;fillColor=#ecfeff;strokeColor=#0891b2;"
+            "strokeWidth=2;fontColor=#164e63;fontSize=11;"
+        )
+    if node.kind == "section":
+        return (
+            "text;html=1;align=left;verticalAlign=middle;fillColor=none;strokeColor=none;"
+            "fontColor=#0f172a;fontSize=16;fontStyle=1;"
+        )
+    if node.kind == "note":
+        return (
+            "text;html=1;align=left;verticalAlign=top;fillColor=none;strokeColor=none;"
+            "fontColor=#475569;fontSize=10;whiteSpace=wrap;"
+        )
+    if node.kind == "inventory":
+        return (
+            "whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=8;"
+            "rounded=1;fillColor=#f8fafc;strokeColor=#94a3b8;fontColor=#0f172a;fontSize=9;"
+        )
+    if node.kind == "location":
+        return (
+            "rounded=1;whiteSpace=wrap;html=1;fillColor=#fff7ed;strokeColor=#f59e0b;"
+            "strokeWidth=2;fontColor=#7c2d12;fontSize=11;"
+        )
     if node.kind == "client":
         return "whiteSpace=wrap;html=1;align=center;verticalAlign=middle;rounded=1;fillColor=#f8fafc;strokeColor=#94a3b8;fontColor=#0f172a;fontSize=9;"
     if node.kind == "internet":

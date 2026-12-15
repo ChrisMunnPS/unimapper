@@ -95,6 +95,32 @@ def slug(value: str) -> str:
     return value or "unknown"
 
 
+# UniFi device tags are free-form, so location grouping uses a small, explicit
+# convention rather than guessing from names. ``building:HQ``/``bldg:HQ`` and
+# ``rack:R12`` (colon or slash) are recognised; every other tag is ignored.
+_GROUP_TAG = re.compile(r"^(building|bldg|rack)\s*[:/]\s*(.+)$", re.IGNORECASE)
+
+
+def group_tags(tags: Iterable[str]) -> list[tuple[str, str]]:
+    """Return ``(kind, name)`` pairs parsed from UniFi device tags."""
+    found: dict[tuple[str, str], tuple[str, str]] = {}
+    for raw in tags or ():
+        match = _GROUP_TAG.match((raw or "").strip())
+        if not match:
+            continue
+        kind = "building" if match.group(1).lower() in ("building", "bldg") else "rack"
+        name = match.group(2).strip()
+        if not name:
+            continue
+        key = (kind, slug(name))
+        found.setdefault(key, (kind, name))
+    return sorted(found.values(), key=lambda item: (item[0] != "building", item[1].lower()))
+
+
+def group_id(kind: str, name: str) -> str:
+    return f"n:location:{kind}:{slug(name)}"
+
+
 def device_id(mac: str) -> str:
     return f"n:dev:{slug(mac)}"
 
@@ -106,6 +132,11 @@ def client_id(mac: str) -> str:
 def _edge_id(*parts: object) -> str:
     raw = "|".join(str(p) for p in parts)
     return "e:" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:14]
+
+
+def edge_id(*parts: object) -> str:
+    """Stable, page-local edge id for extra diagram pages."""
+    return _edge_id(*parts)
 
 
 def _port(dev: Device, idx: Optional[int]) -> Optional[Port]:
@@ -236,10 +267,14 @@ def _excluded_device_macs(devices: Iterable[Device], requested: Iterable[str]) -
     return excluded
 
 
-def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
-    filters = (filters or Filters()).normalised()
-    warnings = list(snapshot.warnings)
+def device_scope(snapshot: Snapshot, filters: Filters | None = None) -> tuple[list[Device], set[str]]:
+    """Devices visible in the current scope plus the MACs excluded by filters.
 
+    Extra diagram pages use the same scope as the topology page so hiding a
+    device (and its downstream subtree) also removes it from VLAN and Wi-Fi
+    pages.
+    """
+    filters = (filters or Filters()).normalised()
     excluded = _excluded_device_macs(snapshot.devices, filters.exclude_devices)
     devices = [
         d
@@ -247,6 +282,14 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
         if (not filters.hide_offline or d.online) and canonical_mac(d.mac) not in excluded
     ]
     devices.sort(key=lambda d: (catalog.family_rank(d.family), (d.name or d.mac).lower()))
+    return devices, excluded
+
+
+def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
+    filters = (filters or Filters()).normalised()
+    warnings = list(snapshot.warnings)
+
+    devices, excluded = device_scope(snapshot, filters)
     hidden_devices = sum(1 for d in snapshot.devices if canonical_mac(d.mac) in excluded)
 
     nodes: dict[str, Node] = {}
@@ -425,7 +468,35 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
         individual.append(client)
 
     shown = individual[: filters.max_clients]
-    hidden_by_limit = len(individual) - len(shown)
+    overflow = individual[filters.max_clients:]
+    hidden_by_limit = 0
+    auto_aggregated = 0
+    auto_groups = 0
+
+    def group_key(client) -> str:
+        if client.wired and client.switch_mac:
+            return f"{canonical_mac(client.switch_mac)}:{client.switch_port or ''}"
+        if not client.wired and client.ap_mac:
+            return f"{canonical_mac(client.ap_mac)}:wifi"
+        return ""
+
+    # Clients past the limit are not dropped: they collapse into one card per
+    # attachment port (or per AP for Wi-Fi), so a busy port stays readable and
+    # the inventory page still lists every client.
+    for client in overflow:
+        key = group_key(client)
+        if not key:
+            hidden_by_limit += 1
+            continue
+        groups[key].append(client)
+        auto_aggregated += 1
+    auto_groups = len(
+        {
+            group_key(client)
+            for client in overflow
+            if group_key(client)
+        }
+    )
     unattached = 0
 
     # Two devices can genuinely share a hostname (a VM and a physical box, or a
@@ -455,19 +526,40 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
     for key in sorted(groups):
         members = groups[key]
         first = members[0]
-        source = node_by_mac.get(canonical_mac(first.switch_mac))
+        wireless = not first.wired
+        source_mac = first.ap_mac if wireless else first.switch_mac
+        source = node_by_mac.get(canonical_mac(source_mac))
         if not source:
             unattached += len(members)
             continue
-        port = first.switch_port
+        port = None if wireless else first.switch_port
         vlans = sorted({member.vlan for member in members if member.vlan is not None})
+        essids = sorted({member.essid for member in members if member.essid})
         count = len(members)
-        sublabel = f"Port {port}" if port else ""
-        if len(vlans) == 1:
-            sublabel = f"{sublabel} · VLAN {vlans[0]}" if sublabel else f"VLAN {vlans[0]}"
-        elif len(vlans) > 1:
-            sublabel = f"{sublabel} · {len(vlans)} VLANs" if sublabel else f"{len(vlans)} VLANs"
-        nid = f"n:agg:{slug(first.switch_mac)}:{port}"
+        if wireless:
+            sublabel = "Wireless"
+            if len(essids) == 1:
+                sublabel += f" · {essids[0]}"
+            elif len(essids) > 1:
+                sublabel += f" · {len(essids)} SSIDs"
+            if len(vlans) == 1:
+                sublabel += f" · VLAN {vlans[0]}"
+            nid = f"n:agg:{slug(source_mac)}:wifi"
+            edge_kind = "wireless"
+            edge_label = "" if filters.labels == "none" else "WiFi"
+            source_port = None
+        else:
+            sublabel = f"Port {port}" if port else "Wired"
+            if len(vlans) == 1:
+                sublabel = f"{sublabel} · VLAN {vlans[0]}"
+            elif len(vlans) > 1:
+                sublabel = f"{sublabel} · {len(vlans)} VLANs"
+            nid = f"n:agg:{slug(source_mac)}:{port or 'wired'}"
+            edge_kind = "client"
+            edge_label = (
+                "" if filters.ports_on_devices or filters.labels == "none" else f"Port {port}"
+            )
+            source_port = port
         nodes[nid] = Node(
             id=nid,
             kind="client",
@@ -477,23 +569,25 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
             height=panels.CLIENT_HEIGHT,
             meta={
                 "family": "client",
-                "wired": True,
+                "wired": not wireless,
                 "aggregate": True,
                 "count": count,
                 "port": port,
                 "vlans": vlans,
+                "essids": essids,
+                "essid": essids[0] if len(essids) == 1 else "",
                 "online": any(member.online for member in members),
                 "names": [member.hostname or member.ip or member.mac for member in members[:6]],
             },
         )
         edges.append(
             Edge(
-                id=_edge_id(source.id, nid, port, "client"),
+                id=_edge_id(source.id, nid, port, edge_kind),
                 source=source.id,
                 target=nid,
-                label="" if filters.ports_on_devices or filters.labels == "none" else f"Port {port}",
-                kind="client",
-                source_port=port,
+                label=edge_label,
+                kind=edge_kind,
+                source_port=source_port,
             )
         )
 
@@ -549,6 +643,12 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
             )
         )
 
+    if auto_aggregated:
+        warnings.append(
+            f"{auto_aggregated} client{'s' if auto_aggregated != 1 else ''} grouped into "
+            f"{auto_groups} attachment card{'s' if auto_groups != 1 else ''} to stay within the "
+            "max-clients limit. They still appear individually on the Clients page."
+        )
     if hidden_by_limit:
         warnings.append(
             f"{hidden_by_limit} client{'s' if hidden_by_limit != 1 else ''} hidden by the max-clients limit."
@@ -576,7 +676,8 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
             detail += f" and {len(names) - 3} more"
         warnings.append(
             f"{len(names)} hostname{'s' if len(names) != 1 else ''} used by more than one client "
-            f"({detail}). They are separate MAC addresses, so check for stale controller records."
+            f"({detail}). They are separate MAC addresses, so both may be real devices. "
+            "Verify them in your UniFi console and remove any stale client record."
         )
 
     graph = Graph(
@@ -635,6 +736,8 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
         "disabled_ports": port_roles["disabled"],
         "collapsed_groups": collapsed_groups,
         "collapsed_clients": collapsed_clients,
+        "auto_aggregated": auto_aggregated,
+        "auto_groups": auto_groups,
         "hidden_clients": hidden_by_limit + hidden_by_port,
         "hidden_by_limit": hidden_by_limit,
         "hidden_by_port": hidden_by_port,

@@ -333,6 +333,28 @@ class PreviewTests(unittest.TestCase):
         self.assertIn('fill="#0b1220"', dark)
         self.assertNotEqual(light, dark)
 
+    def test_edge_labels_sit_on_a_background_plate(self):
+        graph = build()
+        svg = emit_svg(graph)
+        labelled = sum(1 for edge in graph.edges if edge.label)
+        self.assertGreater(labelled, 0)
+        self.assertEqual(svg.count('fill-opacity="0.94"'), labelled)
+
+    def test_straight_uplink_label_is_beside_the_line(self):
+        graph = Graph(
+            title="straight",
+            nodes=[
+                Node(id="a", kind="switch", label="A", width=120, height=40, x=100, y=100),
+                Node(id="b", kind="client", label="B", width=120, height=40, x=100, y=300),
+            ],
+            edges=[Edge(id="e", source="a", target="b", kind="copper", label="1G")],
+        )
+        svg = emit_svg(graph)
+        # A straight vertical run has no horizontal segment to sit under, so
+        # the label is anchored to the right of the line instead of over it.
+        self.assertIn('text-anchor="start"', svg)
+        self.assertIn(">1G</text>", svg)
+
 
 if __name__ == "__main__":
     unittest.main()

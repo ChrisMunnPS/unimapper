@@ -171,13 +171,17 @@ def _edge_svg(source: Node, target: Node, edge: Edge, palette: dict) -> str:
         dash += ' stroke-dasharray="3 3"'
     stroke_width = 4 if lag else 2
 
+    label_x = 0.0
+    label_y = 0.0
+    anchor = "middle"
     if abs(target.y - source.y) < 24 and abs(target.x - source.x) > 24:
         if target.x >= source.x:
             x1, y1, x2, y2 = source.right, source.y + source.height / 2, target.x, target.y + target.height / 2
         else:
             x1, y1, x2, y2 = source.x, source.y + source.height / 2, target.right, target.y + target.height / 2
         mid = (x1 + x2) / 2
-        path = f"M{x1:.1f},{y1:.1f} L{mid:.1f},{y1:.1f} L{mid:.1f},{y2:.1f} L{x2:.1f},{y2:.1f}"
+        points = [(x1, y1), (mid, y1), (mid, y2), (x2, y2)]
+        label_x, label_y = mid, y1 - 9
     elif target.y >= source.y:
         x1 = source.x + source.width * _fraction(source, edge.source_port)
         y1 = source.bottom
@@ -186,22 +190,40 @@ def _edge_svg(source: Node, target: Node, edge: Edge, palette: dict) -> str:
             x2 = target.x + panels.GATEWAY_WAN_X + panels.GATEWAY_WAN_WIDTH / 2
         y2 = target.y
         mid = (y1 + y2) / 2
-        path = f"M{x1:.1f},{y1:.1f} L{x1:.1f},{mid:.1f} L{x2:.1f},{mid:.1f} L{x2:.1f},{y2:.1f}"
+        points = [(x1, y1), (x1, mid), (x2, mid), (x2, y2)]
+        if abs(x1 - x2) < 16:
+            # A straight run has no horizontal segment to sit under, so put the
+            # label beside the line instead of across it.
+            label_x, label_y, anchor = x1 + 7, mid + 4, "start"
+        else:
+            # Sit in the clear corridor above the horizontal run so the label
+            # never touches the link or the child cards.
+            label_x, label_y = (x1 + x2) / 2, mid - 8
     else:
         x1 = source.x + source.width * _fraction(source, edge.source_port)
         y1 = source.y
         x2 = target.x + target.width * _fraction(target, edge.target_port)
         y2 = target.bottom
         mid = (y1 + y2) / 2
-        path = f"M{x1:.1f},{y1:.1f} L{x1:.1f},{mid:.1f} L{x2:.1f},{mid:.1f} L{x2:.1f},{y2:.1f}"
+        points = [(x1, y1), (x1, mid), (x2, mid), (x2, y2)]
+        if abs(x1 - x2) < 16:
+            label_x, label_y, anchor = x1 + 7, mid + 4, "start"
+        else:
+            label_x, label_y = (x1 + x2) / 2, mid - 8
+    path = "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in points)
 
     label = ""
     if edge.label:
-        mx = (source.x + target.x) / 2 + (source.width + target.width) / 4
-        my = (source.y + target.y) / 2 + (source.height + target.height) / 4 - 4
+        # A filled plate keeps the text readable wherever a link passes
+        # underneath, matching draw.io's labelBackgroundColor.
+        text_width = max(18.0, len(edge.label) * 5.2 + 7)
+        plate_x = label_x - text_width / 2 if anchor == "middle" else label_x - 2
         label = (
-            f'<text x="{mx:.1f}" y="{my:.1f}" font-size="9" fill="{palette['edge_label']}" text-anchor="middle" '
-            f'paint-order="stroke" stroke="{palette['edge_halo']}" stroke-width="3">{html.escape(edge.label)}</text>'
+            f'<rect x="{plate_x:.1f}" y="{label_y - 9.5:.1f}" width="{text_width:.1f}" height="12.5" rx="2" '
+            f'fill="{palette["bg"]}" fill-opacity="0.94"/>'
+            f'<text x="{label_x:.1f}" y="{label_y:.1f}" font-size="9" fill="{palette['edge_label']}" '
+            f'text-anchor="{anchor}" paint-order="stroke" stroke="{palette['edge_halo']}" stroke-width="2.5">'
+            f"{html.escape(edge.label)}</text>"
         )
     return f'<path d="{path}" fill="none" stroke="{colour}" stroke-width="{stroke_width}"{dash}/>{label}'
 

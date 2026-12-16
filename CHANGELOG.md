@@ -4,6 +4,16 @@ All notable changes to UniMapper are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.1] - 2026-12-16
+
+### Fixed
+
+- Edge labels in the SVG preview no longer sit on top of their link. Speed,
+  port and Wi-Fi signal (`dBm`) labels now sit on a small background plate in
+  the clear corridor above the horizontal run, or beside a straight vertical
+  uplink, so the line no longer runs through the text. Works in both themes;
+  the draw.io export already used a label background.
+
 ## [0.13.0] - 2026-12-16
 
 ### Changed

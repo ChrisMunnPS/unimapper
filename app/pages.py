@@ -1,8 +1,9 @@
-"""Extra diagram pages: VLANs, Wi-Fi and the full client inventory.
+"""Extra diagram pages: VLANs, per-VLAN detail, Wi-Fi and the client inventory.
 
 The topology page answers "what is cabled to what". These pages answer the
 follow-up questions an engineer asks during a handover: which VLAN lives on
-which switch port, which AP carries which SSID, and where is every client.
+which switch port, what sits on one VLAN, which AP carries which SSID, and
+where is every client.
 
 Pages are ordinary :class:`Graph` objects, so they use the same layout helpers,
 draw.io emitter, redaction and port-anchor logic as the main diagram. They are
@@ -39,6 +40,8 @@ GRID_GAP = 16.0
 MAX_GRID_WIDTH = 1800.0
 MAX_INVENTORY = 1000
 MAX_VLANS = 64
+MAX_VLAN_PAGES = 12
+MAX_VLAN_CLIENTS = 24
 
 
 def build_pages(
@@ -62,6 +65,7 @@ def build_pages(
     vlan = _vlan_page(snapshot, filters, devices, pool)
     if vlan is not None:
         pages.append(("VLANs", vlan))
+    pages.extend(_vlan_pages(snapshot, devices, pool))
     wifi = _wifi_page(snapshot, filters, devices, pool)
     if wifi is not None:
         pages.append(("Wi-Fi", wifi))
@@ -156,26 +160,7 @@ def _vlan_page(
     if not seen:
         return None
 
-    # Per-device VLAN usage: access ports vs tagged/trunk ports.
-    usage: dict[str, dict[int, dict[str, int]]] = defaultdict(
-        lambda: defaultdict(lambda: {"access": 0, "trunk": 0})
-    )
-    for device in devices:
-        mac = canonical_mac(device.mac)
-        for port in device.ports:
-            candidates: set[int] = set()
-            if port.vlan is not None:
-                candidates.add(port.vlan)
-            candidates.update(port.tagged_vlans)
-            if port.network_id:
-                network = snapshot.network_by_id(port.network_id)
-                if network is not None and network.vlan is not None:
-                    candidates.add(network.vlan)
-            for vlan in candidates:
-                if vlan in port.tagged_vlans:
-                    usage[mac][vlan]["trunk"] += 1
-                else:
-                    usage[mac][vlan]["access"] += 1
+    usage = _vlan_usage(snapshot, devices)
 
     vlans = sorted(seen)[:MAX_VLANS]
     client_counts = Counter(c.vlan for c in pool if c.vlan is not None)
@@ -301,6 +286,309 @@ def _vlan_tooltip(vlan: int, networks: Iterable[Network], clients: int) -> str:
     if clients:
         bits.append(f"{clients} client{'s' if clients != 1 else ''} in scope")
     return " · ".join(bits)
+
+
+def _vlan_usage(
+    snapshot: Snapshot, devices: list[Device]
+) -> dict[str, dict[int, dict[str, int]]]:
+    """Per-device VLAN usage: access ports vs tagged/trunk ports."""
+    usage: dict[str, dict[int, dict[str, int]]] = defaultdict(
+        lambda: defaultdict(lambda: {"access": 0, "trunk": 0})
+    )
+    for device in devices:
+        mac = canonical_mac(device.mac)
+        for port in device.ports:
+            candidates: set[int] = set()
+            if port.vlan is not None:
+                candidates.add(port.vlan)
+            candidates.update(port.tagged_vlans)
+            if port.network_id:
+                network = snapshot.network_by_id(port.network_id)
+                if network is not None and network.vlan is not None:
+                    candidates.add(network.vlan)
+            for vlan in candidates:
+                if vlan in port.tagged_vlans:
+                    usage[mac][vlan]["trunk"] += 1
+                else:
+                    usage[mac][vlan]["access"] += 1
+    return usage
+
+
+def _attachment_label(
+    client: Client, device_names: dict[str, str], ap_names: dict[str, str]
+) -> str:
+    """Switch/port or AP/SSID/signal summary for a client card."""
+    if client.wired:
+        return " · ".join(
+            part
+            for part in (
+                device_names.get(canonical_mac(client.switch_mac), ""),
+                f"Port {client.switch_port}" if client.switch_port else "",
+            )
+            if part
+        )
+    return " · ".join(
+        part
+        for part in (
+            ap_names.get(canonical_mac(client.ap_mac), ""),
+            client.essid,
+            f"{client.signal} dBm" if client.signal is not None else "",
+        )
+        if part
+    )
+
+
+def _vlan_pages(
+    snapshot: Snapshot, devices: list[Device], pool: list[Client]
+) -> list[tuple[str, Graph]]:
+    """One page per busy VLAN, showing its devices, SSIDs and clients.
+
+    The summary VLANs page answers "which VLAN is where". These pages answer
+    "what is on VLAN 20" during a handover. Only the VLANs with at least one
+    device, SSID or client are expanded, and the busiest are preferred so a
+    site with dozens of VLANs does not turn into dozens of pages.
+    """
+    usage = _vlan_usage(snapshot, devices)
+    networks: dict[int, list[Network]] = defaultdict(list)
+    for network in snapshot.networks:
+        if network.vlan is not None:
+            networks[network.vlan].append(network)
+    wlans: dict[int, list[Wlan]] = defaultdict(list)
+    for wlan in snapshot.wlans:
+        if wlan.vlan is not None:
+            wlans[wlan.vlan].append(wlan)
+    clients: dict[int, list[Client]] = defaultdict(list)
+    for client in pool:
+        if client.vlan is not None:
+            clients[client.vlan].append(client)
+
+    devices_by_vlan: dict[int, list[tuple[Device, dict[str, int]]]] = defaultdict(list)
+    for device in devices:
+        for vlan, counts in usage.get(canonical_mac(device.mac), {}).items():
+            devices_by_vlan[vlan].append((device, counts))
+
+    candidates: list[tuple[int, int]] = []
+    for vlan in set(networks) | set(wlans) | set(clients):
+        score = (
+            len(clients.get(vlan, ())) * 2
+            + len(devices_by_vlan.get(vlan, ()))
+            + len(wlans.get(vlan, ()))
+        )
+        if score:
+            candidates.append((score, vlan))
+    chosen = sorted(
+        sorted(candidates, key=lambda item: (-item[0], item[1]))[:MAX_VLAN_PAGES],
+        key=lambda item: item[1],
+    )
+
+    device_names = {
+        canonical_mac(device.mac): _device_label(device) for device in devices
+    }
+    ap_names = {
+        canonical_mac(device.mac): _device_label(device)
+        for device in devices
+        if (device.family or catalog.family_for(device.model, device.type)) == "ap"
+    }
+
+    built: list[tuple[str, Graph]] = []
+    for _score, vlan in chosen:
+        nets = networks.get(vlan, [])
+        names = [network.name for network in nets if network.name]
+        subnets = [network.subnet for network in nets if network.subnet]
+        clients_here = clients.get(vlan, [])
+        devices_here = sorted(
+            devices_by_vlan.get(vlan, ()),
+            key=lambda item: (_device_label(item[0]).lower(), item[0].mac),
+        )
+        wlans_here = sorted(
+            wlans.get(vlan, ()), key=lambda wlan: (wlan.name or "").lower()
+        )
+
+        title = _section(
+            f"VLAN {vlan} — {snapshot.site_name or snapshot.site}",
+            " · ".join(
+                part
+                for part in (
+                    ", ".join(names),
+                    ", ".join(subnets),
+                    f"{len(clients_here)} client{'s' if len(clients_here) != 1 else ''}",
+                    f"{len(devices_here)} device{'s' if len(devices_here) != 1 else ''}",
+                    f"{len(wlans_here)} SSID{'s' if len(wlans_here) != 1 else ''}",
+                )
+                if part
+            ),
+        )
+        nodes: dict[str, Node] = {title.id: title}
+        edges: list[Edge] = []
+
+        vlan_bits = [", ".join(names), ", ".join(subnets)]
+        if clients_here:
+            vlan_bits.append(
+                f"{len(clients_here)} client{'s' if len(clients_here) != 1 else ''}"
+            )
+        vlan_node = Node(
+            id=f"n:vlan:{vlan}",
+            kind="vlan",
+            label=f"VLAN {vlan}",
+            sublabel=" · ".join(part for part in vlan_bits if part),
+            width=230.0,
+            height=56.0,
+            meta={
+                "vlan": vlan,
+                "tooltip": _vlan_tooltip(vlan, nets, len(clients_here)),
+            },
+        )
+        nodes[vlan_node.id] = vlan_node
+        right: list[Node] = []
+
+        for device, counts in devices_here:
+            parts = []
+            if counts["access"]:
+                parts.append(f"{counts['access']} access")
+            if counts["trunk"]:
+                parts.append(f"{counts['trunk']} trunk")
+            node = _node_device(device, " · ".join(parts) or "device")
+            right.append(node)
+            nodes[node.id] = node
+            edges.append(
+                Edge(
+                    id=edge_id("vlanpage-device", vlan, device.mac),
+                    source=vlan_node.id,
+                    target=node.id,
+                    label=" · ".join(parts),
+                    kind="vlan",
+                    meta={"horizontal": True},
+                )
+            )
+
+        for wlan in wlans_here:
+            bits = [
+                part
+                for part in (
+                    wlan.security,
+                    wlan.band,
+                    "guest" if wlan.guest else "",
+                    "" if wlan.enabled else "disabled",
+                )
+                if part
+            ]
+            node = Node(
+                id=f"n:wlan:{slug(wlan.name or 'unknown')}",
+                kind="wlan",
+                label=wlan.name or "Unknown SSID",
+                sublabel=" · ".join(bits),
+                width=230.0,
+                height=54.0,
+                meta={
+                    "ssid": wlan.name,
+                    "tooltip": " · ".join([wlan.name or "Unknown SSID", *bits]),
+                },
+            )
+            right.append(node)
+            nodes[node.id] = node
+            edges.append(
+                Edge(
+                    id=edge_id("vlanpage-ssid", vlan, wlan.name),
+                    source=vlan_node.id,
+                    target=node.id,
+                    label="SSID",
+                    kind="wireless",
+                    meta={"horizontal": True},
+                )
+            )
+
+        labels = _unique_labels(clients_here)
+        shown = clients_here[:MAX_VLAN_CLIENTS]
+        for client in shown:
+            bits = [
+                part
+                for part in (
+                    client.ip,
+                    _attachment_label(client, device_names, ap_names),
+                    "" if client.online else "offline",
+                )
+                if part
+            ]
+            node = Node(
+                id=f"n:inv:{slug(canonical_mac(client.mac))}",
+                kind="inventory",
+                label=labels.get(client.mac, client.hostname or client.mac),
+                sublabel=" · ".join(bits),
+                width=CARD_WIDTH,
+                height=CARD_HEIGHT,
+                mac=client.mac.lower(),
+                meta={
+                    "family": "client",
+                    "wired": client.wired,
+                    "essid": client.essid,
+                    "signal": client.signal,
+                    "vlan": vlan,
+                    "online": client.online,
+                    "tooltip": " · ".join(
+                        part
+                        for part in (
+                            f"MAC {client.mac}",
+                            f"IP {client.ip}" if client.ip else "",
+                            "wired" if client.wired else "wireless",
+                            _attachment_label(client, device_names, ap_names),
+                            "" if client.online else "offline",
+                        )
+                        if part
+                    ),
+                },
+            )
+            right.append(node)
+            nodes[node.id] = node
+            edges.append(
+                Edge(
+                    id=edge_id("vlanpage-client", vlan, client.mac),
+                    source=vlan_node.id,
+                    target=node.id,
+                    kind="client",
+                    meta={"horizontal": True},
+                )
+            )
+
+        remaining = len(clients_here) - len(shown)
+        if remaining:
+            node = Node(
+                id="n:inv:more",
+                kind="inventory",
+                label=f"{remaining} more client{'s' if remaining != 1 else ''}",
+                sublabel="See the Clients page",
+                width=CARD_WIDTH,
+                height=CARD_HEIGHT,
+                meta={"aggregate": True, "count": remaining},
+            )
+            right.append(node)
+            nodes[node.id] = node
+            edges.append(
+                Edge(
+                    id=edge_id("vlanpage-more", vlan),
+                    source=vlan_node.id,
+                    target=node.id,
+                    kind="client",
+                    meta={"horizontal": True},
+                )
+            )
+
+        graph = Graph(
+            title=f"VLAN {vlan}",
+            nodes=list(nodes.values()),
+            edges=edges,
+            legend=False,
+        )
+        _column_layout(graph, title, [vlan_node], right)
+        graph.stats = {
+            "page": f"VLAN {vlan}",
+            "vlan": vlan,
+            "devices": len(devices_here),
+            "ssids": len(wlans_here),
+            "clients": len(clients_here),
+            "shown": len(shown),
+        }
+        built.append((f"VLAN {vlan}", graph))
+    return built
 
 
 def _wifi_page(

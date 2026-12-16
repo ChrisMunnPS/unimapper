@@ -4,6 +4,22 @@ All notable changes to UniMapper are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] - 2026-12-16
+
+### Added
+
+- **Per-VLAN pages.** The busiest VLANs now get their own native draw.io page,
+  answering "what is on VLAN 20" without reading the summary matrix:
+  - devices that carry the VLAN, labelled with access and trunk port counts;
+  - SSIDs mapped to that VLAN, with security, band, guest and disabled state;
+  - clients on the VLAN with IP and switch/port or AP/SSID/signal attachment;
+  - a summary card when a VLAN has more than 24 clients, pointing at the
+    complete Clients page.
+- Up to 12 VLAN pages are emitted, selected by activity and then ordered by
+  VLAN id, so a controller with dozens of VLANs does not turn a handover pack
+  into a hundred tabs. Client, device, port and VLAN filters apply to these
+  pages, and redaction covers their labels like every other page.
+
 ## [0.13.1] - 2026-12-16
 
 ### Fixed

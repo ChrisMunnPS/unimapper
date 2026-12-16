@@ -1,3 +1,4 @@
+import copy
 import sys
 import unittest
 import xml.etree.ElementTree as ET
@@ -30,7 +31,11 @@ class ExtraPageTests(unittest.TestCase):
         _snapshot, built = demo_pages()
         self.assertEqual(
             [name for name, _graph in built],
-            ["VLANs", "Wi-Fi", "Locations", "Clients"],
+            ["VLANs", "VLAN 1", "VLAN 20", "VLAN 30", "Wi-Fi", "Locations", "Clients"],
+        )
+        self.assertLessEqual(
+            sum(1 for name, _graph in built if name.startswith("VLAN ")),
+            pages.MAX_VLAN_PAGES,
         )
 
         by_name = page_map(built)
@@ -38,6 +43,13 @@ class ExtraPageTests(unittest.TestCase):
         self.assertIn("VLAN 20", labels(by_name["VLANs"]))
         self.assertIn("VLAN 30", labels(by_name["VLANs"]))
         self.assertTrue(any(edge.kind == "vlan" for edge in by_name["VLANs"].edges))
+
+        vlan20 = by_name["VLAN 20"]
+        self.assertIn("VLAN 20", labels(vlan20))
+        self.assertTrue({"IoT", "printer-hall", "cam-front", "thermostat", "roborock"} <= labels(vlan20))
+        self.assertEqual(vlan20.stats["clients"], 4)
+        self.assertEqual(vlan20.stats["ssids"], 1)
+        self.assertTrue({edge.kind for edge in vlan20.edges} >= {"vlan", "wireless", "client"})
 
         self.assertTrue({"Home", "IoT", "Guest"} <= labels(by_name["Wi-Fi"]))
         self.assertIn("AP-Lobby", labels(by_name["Wi-Fi"]))
@@ -65,7 +77,16 @@ class ExtraPageTests(unittest.TestCase):
         diagrams = root.findall("diagram")
         self.assertEqual(
             [diagram.get("name") for diagram in diagrams],
-            ["Topology", "VLANs", "Wi-Fi", "Locations", "Clients"],
+            [
+                "Topology",
+                "VLANs",
+                "VLAN 1",
+                "VLAN 20",
+                "VLAN 30",
+                "Wi-Fi",
+                "Locations",
+                "Clients",
+            ],
         )
         ids = [diagram.get("id") for diagram in diagrams]
         self.assertEqual(len(ids), len(set(ids)))
@@ -90,6 +111,36 @@ class ExtraPageTests(unittest.TestCase):
         by_name = page_map(built)
         cards = [node for node in by_name["Clients"].nodes if node.kind == "inventory"]
         self.assertEqual(len(cards), 10)
+
+    def test_vlan_page_caps_clients_and_summarises_the_rest(self):
+        snapshot = demo_snapshot()
+        template = next(client for client in snapshot.clients if client.vlan == 20)
+        for index in range(30):
+            extra = copy.deepcopy(template)
+            extra.mac = f"aa:bb:cc:00:{index:02x}:01"
+            extra.ip = f"10.0.20.{100 + index}"
+            extra.hostname = f"iot-{index}"
+            snapshot.clients.append(extra)
+        built = pages.build_pages(snapshot, Filters(clients="all"))
+        page = page_map(built)["VLAN 20"]
+        cards = [
+            node
+            for node in page.nodes
+            if node.kind == "inventory" and not node.meta.get("aggregate")
+        ]
+        self.assertEqual(len(cards), pages.MAX_VLAN_CLIENTS)
+        more = [node for node in page.nodes if node.meta.get("aggregate")]
+        self.assertEqual(len(more), 1)
+        self.assertEqual(
+            more[0].meta["count"], page.stats["clients"] - pages.MAX_VLAN_CLIENTS
+        )
+
+    def test_vlan_pages_follow_client_filters(self):
+        _snapshot, built = demo_pages(clients="wired")
+        page = page_map(built)["VLAN 20"]
+        cards = [node for node in page.nodes if node.kind == "inventory"]
+        self.assertTrue(cards)
+        self.assertTrue(all(node.meta.get("wired") for node in cards))
 
     def test_devices_only_scope_skips_client_inventory(self):
         _snapshot, built = demo_pages(clients="none")

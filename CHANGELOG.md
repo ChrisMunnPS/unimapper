@@ -4,6 +4,33 @@ All notable changes to UniMapper are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.13.0] - 2026-12-16
+
+### Changed
+
+- **New layered topology layout.** The tidy tree is replaced by a ranked,
+  crossing-minimised layout:
+  - nodes are ranked by a breadth-first pass from the gateway, preserving the
+    familiar top-down order;
+  - each layer starts in port order, then barycentre sweeps and adjacent
+    transposition pull related branches together and remove avoidable
+    crossings;
+  - parents are centred over their children, with alternating parent and child
+    alignment so long chains stay straight;
+  - wide fan-outs wrap into extra rows at the configured width limit instead of
+    stretching the sheet sideways, and the origin is normalised so the sheet
+    keeps a predictable margin.
+- Redundant and wireless links now influence placement instead of being drawn
+  over a tree that ignores them, so dual-homed devices sit near both parents.
+- The same filters produce the same geometry on every request; the demo
+  topology is now about 20% narrower at the same vertical detail with no
+  adjacent-layer crossings.
+
+### Added
+
+- Layout tests now cover inversion counting, a synthetic cross-link topology
+  with a bounded crossing count, and deterministic output.
+
 ## [0.12.1] - 2026-12-15
 
 ### Fixed

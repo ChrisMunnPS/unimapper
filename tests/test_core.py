@@ -10,8 +10,8 @@ from app.collect import client_from_integration
 from app.controllers.demo import demo_snapshot
 from app.drawio import emit_drawio
 from app.graph import INTERNET_ID, Filters, build_graph
-from app.layout import layout_graph
-from app.models import LldpNeighbor
+from app.layout import _count_inversions, layout_graph
+from app.models import Edge, Graph, LldpNeighbor, Node
 from app.preview import emit_svg
 
 
@@ -19,6 +19,29 @@ def build(clients="all", **kwargs):
     graph = build_graph(demo_snapshot(), Filters(clients=clients, **kwargs))
     layout_graph(graph)
     return graph
+
+
+def layered_crossings(graph):
+    """Count crossings between adjacent layout rows."""
+    rows = {}
+    for node in graph.nodes:
+        rows.setdefault(round(node.y, 2), []).append(node)
+    position = {}
+    for y, row in rows.items():
+        row.sort(key=lambda node: node.x)
+        for index, node in enumerate(row):
+            position[node.id] = index
+    by_row = {node.id: round(node.y, 2) for node in graph.nodes}
+    total = 0
+    ordered = sorted(rows)
+    for upper, lower in zip(ordered, ordered[1:]):
+        segments = sorted(
+            (position[edge.source], position[edge.target])
+            for edge in graph.edges
+            if {by_row[edge.source], by_row[edge.target]} == {upper, lower}
+        )
+        total += _count_inversions([target for _source, target in segments])
+    return total
 
 
 class GraphTests(unittest.TestCase):
@@ -149,6 +172,59 @@ class LayoutTests(unittest.TestCase):
         for node in narrow.nodes:
             self.assertIsNotNone(node.x)
             self.assertIsNotNone(node.y)
+
+    def test_inversion_count_handles_crossings_and_ties(self):
+        self.assertEqual(_count_inversions([]), 0)
+        self.assertEqual(_count_inversions([1, 2, 3]), 0)
+        self.assertEqual(_count_inversions([3, 1, 2]), 2)
+        self.assertEqual(_count_inversions([2, 1, 2, 1]), 3)
+
+    def test_cross_links_keep_a_low_crossing_count(self):
+        nodes = [Node(id="internet", kind="internet", label="Internet", width=130, height=62)]
+        edges = []
+        for switch_index in range(3):
+            switch_id = f"switch-{switch_index}"
+            nodes.append(Node(id=switch_id, kind="switch", label=f"SW {switch_index}", width=140, height=50))
+            edges.append(
+                Edge(
+                    id=f"uplink-{switch_index}",
+                    source="internet",
+                    target=switch_id,
+                    kind="copper",
+                    source_port=switch_index + 1,
+                )
+            )
+            for client_index in range(4):
+                client_id = f"client-{switch_index}-{client_index}"
+                nodes.append(Node(id=client_id, kind="client", label=f"client {switch_index}-{client_index}", width=120, height=32))
+                edges.append(
+                    Edge(
+                        id=f"link-{client_id}",
+                        source=switch_id,
+                        target=client_id,
+                        kind="client",
+                        source_port=client_index + 1,
+                    )
+                )
+        # A single cross-link pulls one branch sideways. The port order alone
+        # leaves six crossings; the minimisation passes remove two of them.
+        edges.append(Edge(id="cross", source="switch-2", target="client-0-1", kind="lldp"))
+
+        graph = Graph(title="crossings", nodes=nodes, edges=edges)
+        layout_graph(graph, max_width=100000)
+
+        by_id = {node.id: node for node in graph.nodes}
+        self.assertTrue(
+            all(by_id[edge.source].y < by_id[edge.target].y for edge in graph.edges),
+            "every link should still run top-down",
+        )
+        self.assertLessEqual(layered_crossings(graph), 4)
+
+    def test_layout_is_deterministic(self):
+        first = build()
+        second = build()
+        coordinates = lambda graph: [(node.id, round(node.x, 3), round(node.y, 3)) for node in graph.nodes]
+        self.assertEqual(coordinates(first), coordinates(second))
 
 
 class DrawioTests(unittest.TestCase):

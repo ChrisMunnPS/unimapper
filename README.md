@@ -10,7 +10,7 @@ The app ships with a demo site, so it runs before you connect anything. It has a
 
 [![CI](https://github.com/ChrisMunnPS/unimapper/actions/workflows/ci.yml/badge.svg)](https://github.com/ChrisMunnPS/unimapper/actions/workflows/ci.yml)
 ![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
-![version](https://img.shields.io/badge/version-0.12.1-16a34a)
+![version](https://img.shields.io/badge/version-0.13.0-16a34a)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 
 ## Quick start (demo)
@@ -166,6 +166,7 @@ login per controller; API-key controllers skip that dialog.
 - **Legend** — the diagram carries a theme-aware key for link media, wireless/LLDP dashes, switch port states and port roles (trunk, access VLAN, LAG, STP blocked, disabled). Turn it off when you want a bare drawing.
 - **Redact** — masks IPv4 addresses, MAC addresses and client hostnames across the diagram itself, the on-screen report, SVG/PNG previews, downloads and the handover pack. Placeholders are stable in the view, so ports and links remain readable. Use it before screen-sharing, screenshots or sending a diagram to someone outside the operations team. The header shows a **Redacted view** badge while it is on.
 - **Pages** — the `.drawio` file contains the **Topology** page plus **VLANs**, **Wi-Fi**, **Locations** and **Clients** pages when the controller exposes that data. VLAN pages map each VLAN to the switches that carry it (access vs trunk ports), Wi-Fi pages map SSIDs to the APs serving them, Locations groups devices by your building/rack tags, and the Clients page is a complete inventory grid that ignores the max-clients limit.
+- **Layout** — a deterministic layered layout ranks the topology from the gateway down, orders each layer with barycentre sweeps and adjacent swaps to keep related branches together and minimise crossings, then centres parents over their children. Wide client fan-outs wrap into extra rows rather than stretching the sheet sideways. Redundant links are drawn and also pull their branches into place, so a dual-homed device no longer lands on the far side of the diagram. The same filters always produce the same geometry.
 - **Theme** — the sun/moon button switches light/dark; the first visit follows the OS preference and the choice is stored in `localStorage`.
 - **Live** — off by default; choose 30 seconds, 1 minute or 5 minutes to refresh for a NOC display. The header shows the last update and the next refresh, pauses while the tab is hidden, and calls out devices that appeared, went offline, came back or disappeared since the previous tick. The choice is remembered per browser.
 
@@ -353,7 +354,7 @@ app/
   report.py          support handover report (HTML, Markdown, JSON data)
   controllers/       demo, local (legacy + TOTP), apikey (integration), registry
   graph.py           topology build + filters + focus
-  layout.py          deterministic layered tree layout
+  layout.py          layered layout, crossing minimisation, row wrapping
   drawio.py          .drawio XML emitter (port panels, anchors, styles)
   preview.py         server-rendered SVG preview
   icons.py           optional operator icon pack (model/family matching, data URIs)
@@ -425,7 +426,7 @@ The core pipeline (normalisation, graph/filters/focus, layout, XML and SVG) is d
 - The legacy API is undocumented and can change between releases; keep the adapter isolated.
 - Controller clients are created lazily and the `controllers.json` file is read at startup; restart after editing it.
 - One physical topology page plus VLAN, Wi-Fi, location and client pages. Rack containers on the topology canvas and per-VLAN sub-pages are next; location tags currently drive the Locations page.
-- Layout is a tidy tree with port-ordered child packing; redundant links are drawn but do not influence ranking. ELK-style crossing minimisation is the next layout upgrade.
+- Layout is ranked and crossing-minimised but is not a full ELK port: very wide layers wrap into rows, and a node with links to both ends of a layer can still leave a few crossings.
 - Diagram edits are saved as **versions** in SQLite when you use **Save current diagram** or **Upload edited .drawio**. Edits that are only in the browser are still lost when the tab closes, so save before you leave.
 - Icons are generic primitives unless you supply an operator icon pack. UniMapper bundles no Ubiquiti trademarks; without `ICONS_DIR` the diagram uses the drawn panels.
 - Client limits keep large sites readable; overflow clients now aggregate by attachment port, and the Clients page lists all of them.

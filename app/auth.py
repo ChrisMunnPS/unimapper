@@ -10,15 +10,26 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
-from app.store import ROLES, Store
+from app.store import (
+    GUEST_ROW_USERNAME,
+    RESERVED_USERNAMES,
+    ROLES,
+    Store,
+)
 
 COOKIE_NAME = "unimapper_session"
 MIN_PASSWORD_LENGTH = 12
 PBKDF2_ITERATIONS = 600_000
+GUEST_USERNAME = "guest"
+GUEST_PASSWORD = "guest"
 _DUMMY_HASH: Optional[str] = None
 
 
 class AuthError(ValueError):
+    pass
+
+
+class ReservedUsernameError(AuthError):
     pass
 
 
@@ -27,17 +38,28 @@ class User:
     id: int
     username: str
     role: str
+    is_guest: bool = False
 
     @property
     def is_admin(self) -> bool:
-        return self.role == "admin"
+        return self.role == "admin" and not self.is_guest
 
     @property
     def can_edit(self) -> bool:
-        return self.role in ("admin", "editor")
+        return self.role in ("admin", "editor") and not self.is_guest
 
 
 LOCAL_USER = User(id=0, username="local", role="admin")
+
+
+def guest_user(store: Store) -> Optional[User]:
+    """The built-in read-only demo identity, backed by the hidden session row."""
+    row = store.get_builtin_guest()
+    if not row:
+        return None
+    return User(
+        id=int(row["id"]), username=GUEST_USERNAME, role="viewer", is_guest=True
+    )
 
 
 @dataclass(frozen=True)
@@ -93,7 +115,13 @@ def validate_password(password: str) -> None:
 
 
 def authenticate(store: Store, username: str, password: str) -> Optional[User]:
-    record = store.get_user_by_username((username or "").strip())
+    name = (username or "").strip()
+    if name.lower() == GUEST_USERNAME:
+        if password == GUEST_PASSWORD:
+            return guest_user(store)
+        verify_password(password or "", _dummy_hash())
+        return None
+    record = store.get_user_by_username(name)
     if not record:
         verify_password(password, _dummy_hash())
         return None
@@ -105,8 +133,19 @@ def authenticate(store: Store, username: str, password: str) -> Optional[User]:
 def create_user(store: Store, username: str, password: str, role: str) -> User:
     if role not in ROLES:
         raise AuthError("Invalid role.")
+    if (username or "").strip().lower() in RESERVED_USERNAMES:
+        raise ReservedUsernameError(
+            "That username is reserved for the built-in guest demo."
+        )
     validate_password(password)
-    record = store.create_user(username.strip(), hash_password(password), role)
+    try:
+        record = store.create_user(username.strip(), hash_password(password), role)
+    except ValueError as exc:
+        if str(exc) == "username_reserved":
+            raise ReservedUsernameError(
+                "That username is reserved for the built-in guest demo."
+            ) from exc
+        raise
     return User(id=int(record["id"]), username=record["username"], role=record["role"])
 
 
@@ -154,10 +193,17 @@ def resolve_session(
         store.touch_session(digest, now, expires)
     else:
         expires = float(record["expires_at"])
+    username = record["username"]
+    if str(username).lower() == GUEST_ROW_USERNAME.lower():
+        user = User(
+            id=int(record["id"]), username=GUEST_USERNAME, role="viewer", is_guest=True
+        )
+    else:
+        user = User(id=int(record["id"]), username=username, role=record["role"])
     return Session(
         token=token,
         csrf=record["csrf"],
-        user=User(id=int(record["id"]), username=record["username"], role=record["role"]),
+        user=user,
         expires_at=expires,
     )
 

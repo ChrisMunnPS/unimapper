@@ -47,6 +47,10 @@ from app.controllers.factory import build_controller
 from app.store import Store
 
 _ID_RE = re.compile(r"[^a-z0-9]+")
+# Built-in demo scope used by the guest/guest account. It never resolves to a
+# configured controller, so guest sessions cannot read real inventory.
+GUEST_CONTROLLER_ID = "guest-demo"
+GUEST_CONTROLLER_NAME = "Guest demo"
 
 
 class ControllerConfigError(RuntimeError):
@@ -126,6 +130,10 @@ def _controller(entry: dict[str, Any], index: int, settings: Settings) -> Contro
     name = str(entry.get("name") or entry.get("id") or f"Controller {index + 1}").strip()
     raw_id = str(entry.get("id") or "").strip() or _slug(name, f"controller-{index + 1}")
     controller_id = _slug(raw_id, f"controller-{index + 1}")
+    if controller_id == GUEST_CONTROLLER_ID:
+        raise ControllerConfigError(
+            f"Controller id {GUEST_CONTROLLER_ID!r} is reserved for the guest demo."
+        )
     api_key = _secret(entry, "api_key")
     username = _secret(entry, "username")
     password = _secret(entry, "password")
@@ -239,9 +247,15 @@ class ControllerRegistry:
     ) -> None:
         self.settings = settings
         self.store = store
+        for config in controllers:
+            if config.id == GUEST_CONTROLLER_ID:
+                raise ControllerConfigError(
+                    f"Controller id {GUEST_CONTROLLER_ID!r} is reserved for the guest demo."
+                )
         self.controllers = {config.id: config for config in controllers}
         self.default = default if default in self.controllers else controllers[0].id
         self._clients: dict[str, ControllerClient] = {}
+        self._guest_client: ControllerClient | None = None
 
     def config(self, controller_id: str | None = None) -> ControllerConfig:
         key = (controller_id or "").strip() or self.default
@@ -249,6 +263,27 @@ class ControllerRegistry:
         if config is None:
             raise ControllerConfigError(f"Unknown controller {key!r}.")
         return config
+
+    def guest_config(self) -> ControllerConfig:
+        return ControllerConfig(
+            id=GUEST_CONTROLLER_ID,
+            name=GUEST_CONTROLLER_NAME,
+            auth_mode="demo",
+            site="default",
+        )
+
+    def config_for(
+        self, controller_id: str | None = None, *, guest: bool = False
+    ) -> ControllerConfig:
+        return self.guest_config() if guest else self.config(controller_id)
+
+    def guest_client(self) -> ControllerClient:
+        if self._guest_client is None:
+            config = self.guest_config()
+            self._guest_client = build_controller(
+                config.settings_for(self.settings), self.store
+            )
+        return self._guest_client
 
     def client(self, controller_id: str | None = None) -> ControllerClient:
         config = self.config(controller_id)
@@ -258,7 +293,27 @@ class ControllerRegistry:
             self._clients[config.id] = client
         return client
 
-    def public(self) -> dict:
+    def client_for(
+        self, controller_id: str | None = None, *, guest: bool = False
+    ) -> ControllerClient:
+        return self.guest_client() if guest else self.client(controller_id)
+
+    def public(self, *, guest: bool = False) -> dict:
+        if guest:
+            config = self.guest_config()
+            return {
+                "default": config.id,
+                "controllers": [
+                    {
+                        "id": config.id,
+                        "name": config.name,
+                        "url": "",
+                        "mode": config.auth_mode,
+                        "site": config.site,
+                        "default": True,
+                    }
+                ],
+            }
         return {
             "default": self.default,
             "controllers": [
@@ -277,5 +332,8 @@ class ControllerRegistry:
     async def close(self) -> None:
         clients = list(self._clients.values())
         self._clients.clear()
+        if self._guest_client is not None:
+            clients.append(self._guest_client)
+            self._guest_client = None
         for client in clients:
             await client.close()

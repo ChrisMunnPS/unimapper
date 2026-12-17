@@ -4,6 +4,25 @@ All notable changes to UniMapper are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.16.0] - 2026-12-17
+
+### Added
+
+- **Built-in guest demo.** The sign-in dialog now has **Open guest demo**,
+  which signs in with `guest` / `guest` to a persisted, read-only viewer
+  session over the sample dataset. Choose **Exit guest demo** from the account
+  menu to return to the sign-in dialog and switch to a real account.
+- Guest sessions are pinned to the built-in `Guest demo` controller and its two
+  demo sites. They cannot see configured controllers, real sites, real saved
+  versions or shared links, cannot sign in to a controller (including TOTP),
+  and are refused every save, delete, share and account-management route.
+- `guest` is reserved for the built-in account and `guest-demo` for the demo
+  controller. The hidden session owner is excluded from setup checks, the
+  account list, password resets and deletion, so first-run setup and existing
+  local accounts behave as before.
+- Account and saved/share controls in the UI reflect the guest demo's
+  read-only scope, including disabled save and share actions.
+
 ## [0.15.1] - 2026-12-17
 
 ### Fixed

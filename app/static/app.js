@@ -166,7 +166,14 @@
       ? "You are viewing a saved version. Close it to save the current topology."
       : canEdit
         ? ""
-        : "Your role can open and download versions, but not save them.";
+        : "The guest demo and viewers can open, download and report, but not save versions.";
+    const shareBtn = $("shareBtn");
+    if (shareBtn) {
+      shareBtn.disabled = !canEdit;
+      shareBtn.title = canEdit
+        ? ""
+        : "The guest demo and viewers can open, download and report, but not create shared links.";
+    }
     $("uploadLabel").classList.toggle("hidden", !canEdit);
   }
 
@@ -652,12 +659,17 @@
       return;
     }
     const user = session.user || {};
-    $("accountInitial").textContent = (user.username || "U").slice(0, 1).toUpperCase();
-    $("accountLabel").textContent = user.username || "Account";
-    $("accountBtn").title = `${user.username} (${user.role})`;
-    $("savedHint").textContent = user.can_edit
-      ? "Saves keep the edited draw.io XML and the topology it came from."
-      : "Viewers can open and download saved versions, but cannot save or delete.";
+    const guest = Boolean(user.is_guest);
+    $("accountInitial").textContent = guest ? "G" : (user.username || "U").slice(0, 1).toUpperCase();
+    $("accountLabel").textContent = guest ? "Guest demo" : user.username || "Account";
+    $("accountBtn").title = guest
+      ? "Guest demo (read-only sample data)"
+      : `${user.username} (${user.role})`;
+    $("savedHint").textContent = guest
+      ? "Guest demo is read-only and uses sample data only. Exit the demo from the account menu to sign in with a real account."
+      : user.can_edit
+        ? "Saves keep the edited draw.io XML and the topology it came from."
+        : "Viewers can open and download saved versions, but cannot save or delete.";
     updateSaveState();
   }
 
@@ -693,8 +705,7 @@
     $("appUsername").focus();
   }
 
-  async function submitAppLogin(event) {
-    event.preventDefault();
+  async function performAppLogin(username, password) {
     const button = $("appLoginSubmit");
     button.disabled = true;
     $("appLoginError").textContent = "";
@@ -702,10 +713,7 @@
       const response = await fetch("/api/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: $("appUsername").value.trim(),
-          password: $("appPassword").value,
-        }),
+        body: JSON.stringify({ username, password }),
       });
       if (!response.ok) throw new Error(await errorDetail(response, "Sign-in failed."));
       session = await response.json();
@@ -717,6 +725,19 @@
     } finally {
       button.disabled = false;
     }
+  }
+
+  function submitAppLogin(event) {
+    event.preventDefault();
+    return performAppLogin($("appUsername").value.trim(), $("appPassword").value);
+  }
+
+  function submitGuestLogin() {
+    const username = cfg.guestUsername || "guest";
+    const password = cfg.guestPassword || "guest";
+    $("appUsername").value = username;
+    $("appPassword").value = password;
+    return performAppLogin(username, password);
   }
 
   function openSetup() {
@@ -774,7 +795,10 @@
     }
     if (!session.user) return;
     const user = session.user;
-    $("accountMeta").textContent = `${user.username} · ${user.role}`;
+    $("accountMeta").textContent = user.is_guest
+      ? "guest · guest demo (read-only, sample data only). Exit the demo to sign in with your real account."
+      : `${user.username} · ${user.role}`;
+    $("logoutBtn").textContent = user.is_guest ? "Exit guest demo" : "Sign out";
     const admin = cfg.appAuth === "local" && user.is_admin;
     $("userAdmin").classList.toggle("hidden", !admin);
     $("userError").textContent = "";
@@ -2274,6 +2298,7 @@
     $("loginForm").addEventListener("submit", submitLogin);
 
     $("appLoginForm").addEventListener("submit", submitAppLogin);
+    $("appGuestBtn").addEventListener("click", submitGuestLogin);
     $("appLoginCancel").addEventListener("click", () => closeDialog("appLoginDialog"));
     $("setupForm").addEventListener("submit", submitSetup);
     // Setup is mandatory on a fresh install: keep the dialog open if the user

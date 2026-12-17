@@ -108,6 +108,25 @@ class ControllerFileTests(unittest.TestCase):
             with self.assertRaises(ControllerConfigError):
                 load_controllers(make_settings(tmp, controllers_file=str(path)))
 
+    def test_guest_controller_id_is_reserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "controllers.json"
+            path.write_text(
+                json.dumps(
+                    [
+                        {
+                            "id": "guest-demo",
+                            "name": "Not really a guest",
+                            "auth_mode": "demo",
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ControllerConfigError) as raised:
+                load_controllers(make_settings(tmp, controllers_file=str(path)))
+        self.assertIn("guest-demo", str(raised.exception))
+
     def test_registry_hides_secrets_and_switches_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "controllers.json"

@@ -916,6 +916,16 @@ body.report-open .canvas-head { display: none; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .dialog-actions .btn { width: auto; margin: 0; }
 
+.guest-demo {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--pill);
+}
+.guest-demo .hint { margin: 0 0 10px; }
+.guest-demo .btn { width: 100%; }
+
 .toast {
   position: fixed;
   left: 50%;

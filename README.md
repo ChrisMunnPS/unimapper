@@ -10,7 +10,7 @@ The app ships with a demo site, so it runs before you connect anything. It has a
 
 [![CI](https://github.com/ChrisMunnPS/unimapper/actions/workflows/ci.yml/badge.svg)](https://github.com/ChrisMunnPS/unimapper/actions/workflows/ci.yml)
 ![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
-![version](https://img.shields.io/badge/version-0.15.1-16a34a)
+![version](https://img.shields.io/badge/version-0.16.0-16a34a)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 
 ## Quick start (demo)
@@ -23,7 +23,7 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
 
-Open <http://127.0.0.1:8000>. No controller is required in demo mode. The first visit asks you to create the administrator account (`APP_AUTH=local`).
+Open <http://127.0.0.1:8000>. No controller is required in demo mode. The first visit asks you to create the administrator account (`APP_AUTH=local`). After setup, the sign-in dialog also offers **Open guest demo** (`guest` / `guest`) so you can explore the sample site without creating an account.
 
 The Python app binds to `127.0.0.1` by default. Set `HOST=0.0.0.0` only when you intend to expose it, preferably behind HTTPS and an authenticating reverse proxy.
 
@@ -200,6 +200,7 @@ UniMapper keeps its own local accounts, separate from the UniFi controller login
 
 - On a fresh install the browser opens **Create the first administrator** before anything else. Setup only succeeds while the users table is empty.
 - Roles are **admin** (manage accounts, save/delete), **editor** (save/delete) and **viewer** (open/download).
+- **Guest demo** is a built-in read-only account with username `guest` and password `guest`. The login dialog has an **Open guest demo** button, and the account menu shows **Exit guest demo** to return to the sign-in dialog and switch to a real account. A guest session is persisted like any other account, always reads the sample demo controller and can only pick the demo sites (`Default (Demo)` and `Branch (Demo)`). It cannot see configured controllers, real sites, saved versions or shared links, cannot sign in to a controller, and cannot save, delete, share or manage accounts. The username `guest` and controller id `guest-demo` are reserved, and the hidden session owner never appears in the account list or setup checks.
 - Sessions are random tokens hashed in SQLite, stored in an `HttpOnly`, `SameSite=Lax` cookie. Every mutation also needs a per-session CSRF token.
 - Passwords are PBKDF2-HMAC-SHA256 with 600,000 iterations and at least 12 characters.
 
@@ -329,7 +330,7 @@ UniMapper is designed as a **local-first** tool. It can read network inventory a
 - Sign-in endpoints are rate-limited per client (8 failures / 5 minutes), for both UniMapper and the controller login.
 - Local account passwords are PBKDF2-SHA256 (600,000 iterations); session tokens are stored only as SHA-256 hashes.
 - Mutations require a per-session CSRF token; cookies are `HttpOnly` and `SameSite=Lax`, and gain `Secure` on HTTPS.
-- Roles are enforced on the server, not just hidden in the UI: viewers cannot save or delete.
+- Roles are enforced on the server, not just hidden in the UI: viewers cannot save or delete. The guest demo is harder-scoped still: every readable API route is pinned to the built-in demo controller, and every controller login, account and editor mutation returns `403`.
 - Read-only share links are bearer tokens: treat the URL as a secret, set the shortest useful expiry, and revoke links when a project ends. Redaction is on by default for a reason. The public page sets `noindex`, `no-store` and the same strict CSP as the app.
 - Handover packs and reports contain network and client information. Store and send them with the same care as a controller export.
 - Responses include a strict CSP, `nosniff`, `frame-ancestors 'self'`, no-referrer and a minimal permissions policy.
@@ -391,7 +392,7 @@ tests/
 | `GET /` | UI |
 | `GET /api/session` | app login state, current user, CSRF token |
 | `POST /api/setup` | create the first administrator (users table must be empty) |
-| `POST /api/login` | app sign-in `{username,password}` |
+| `POST /api/login` | app sign-in `{username,password}`; `guest`/`guest` opens the read-only demo |
 | `POST /api/logout` | end the app session |
 | `GET /api/users` | list local accounts (admin) |
 | `POST /api/users` | create an account (admin) |

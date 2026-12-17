@@ -44,7 +44,12 @@ from app.config import Settings, get_settings
 from app.controllers.base import AuthRequired, ControllerError, ControllerStatus
 from app.controllers.factory import build_controller
 from app.controllers.legacy import LegacyClient
-from app.controllers.registry import ControllerConfigError, ControllerRegistry, load_controllers
+from app.controllers.registry import (
+    GUEST_CONTROLLER_ID,
+    ControllerConfigError,
+    ControllerRegistry,
+    load_controllers,
+)
 from app.models import Graph, Snapshot
 from app.store import Store
 
@@ -183,7 +188,20 @@ def _user_json(user: auth.User) -> dict:
         "role": user.role,
         "is_admin": user.is_admin,
         "can_edit": user.can_edit,
+        "is_guest": user.is_guest,
     }
+
+
+def _is_guest(request: Request) -> bool:
+    user = current_user(request)
+    return bool(user and user.is_guest)
+
+
+def _version_visible(user: auth.User, row: dict) -> bool:
+    """Guests can never open or diff saved versions outside the demo scope."""
+    if not user.is_guest:
+        return True
+    return (row.get("controller") or "") == GUEST_CONTROLLER_ID
 
 
 def _session_json(session: auth.Session) -> dict:
@@ -473,7 +491,7 @@ class ScopeParams:
 
 def _scope(request: Request, controller: str | None, site: str | None) -> tuple[str, str]:
     registry: ControllerRegistry = request.app.state.registry
-    config = registry.config(controller)
+    config = registry.config_for(controller, guest=_is_guest(request))
     return config.id, (site or config.site or "").strip()
 
 
@@ -498,7 +516,7 @@ async def _get_snapshot(
         if cached is not None and not force:
             return cached
         try:
-            client = registry.client(controller_id)
+            client = registry.client_for(controller_id, guest=_is_guest(request))
             snapshot = await client.snapshot(site_id or None)
         except AuthRequired as exc:
             raise HTTPException(status_code=401, detail="auth_required") from exc
@@ -566,6 +584,8 @@ async def index(request: Request):
         "controller": settings.resolved_controller_url(),
         "version": __version__,
         "appAuth": "local" if _app_auth_on(settings) else "off",
+        "guestUsername": auth.GUEST_USERNAME,
+        "guestPassword": auth.GUEST_PASSWORD,
         "passwordMinLength": auth.MIN_PASSWORD_LENGTH,
         "versionRetention": settings.version_retention,
         "maxVersionMB": settings.max_version_mb,
@@ -623,6 +643,8 @@ async def setup(request: Request, body: SetupBody):
     settings: Settings = request.app.state.settings
     if not _app_auth_on(settings):
         raise HTTPException(status_code=400, detail="Local sign-in is disabled (APP_AUTH=off).")
+    if _is_guest(request):
+        raise HTTPException(status_code=403, detail="The guest demo is read-only.")
     try:
         auth.validate_password(body.password)
     except auth.AuthError as exc:
@@ -635,6 +657,11 @@ async def setup(request: Request, body: SetupBody):
         code = str(exc)
         if code == "setup_complete":
             raise HTTPException(status_code=409, detail="Setup is already complete. Sign in instead.") from exc
+        if code == "username_reserved":
+            raise HTTPException(
+                status_code=409,
+                detail="That username is reserved for the built-in guest demo.",
+            ) from exc
         raise HTTPException(status_code=409, detail="That username is already taken.") from exc
     user = auth.User(id=int(record["id"]), username=record["username"], role=record["role"])
     session = auth.start_session(
@@ -695,13 +722,14 @@ async def status(
 ):
     settings: Settings = request.app.state.settings
     registry: ControllerRegistry = request.app.state.registry
+    guest = user.is_guest
     client = None
     try:
-        config = registry.config(controller)
+        config = registry.config_for(controller, guest=guest)
     except ControllerConfigError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     try:
-        client = registry.client(config.id)
+        client = registry.client_for(config.id, guest=guest)
         state: ControllerStatus = await client.status()
     except Exception as exc:  # status must never take the UI down
         state = ControllerStatus(
@@ -713,7 +741,7 @@ async def status(
         "mode": state.mode,
         "authenticated": state.authenticated,
         "auth_required": not state.authenticated and state.mode == "local",
-        "can_login": isinstance(client, LegacyClient),
+        "can_login": (not guest) and isinstance(client, LegacyClient),
         "site": site or config.site or state.site,
         "controller": state.controller,
         "controller_id": config.id,
@@ -730,9 +758,13 @@ async def status(
         "user": _user_json(user),
         "can_manage_users": user.is_admin,
         "keepalive": (
-            request.app.state.keepalive.status()
-            if getattr(request.app.state, "keepalive", None)
-            else {"enabled": False}
+            {"enabled": False}
+            if guest
+            else (
+                request.app.state.keepalive.status()
+                if getattr(request.app.state, "keepalive", None)
+                else {"enabled": False}
+            )
         ),
     }
 
@@ -740,7 +772,7 @@ async def status(
 @app.get("/api/controllers")
 async def controllers(request: Request, _user: auth.User = Depends(require_user)):
     registry: ControllerRegistry = request.app.state.registry
-    return registry.public()
+    return registry.public(guest=_user.is_guest)
 
 
 @app.get("/api/sites")
@@ -750,9 +782,10 @@ async def controller_sites(
     _user: auth.User = Depends(require_user),
 ):
     registry: ControllerRegistry = request.app.state.registry
+    guest = _user.is_guest
     try:
-        config = registry.config(controller)
-        client = registry.client(config.id)
+        config = registry.config_for(controller, guest=guest)
+        client = registry.client_for(config.id, guest=guest)
         infos = await client.sites()
     except AuthRequired as exc:
         raise HTTPException(status_code=401, detail="auth_required") from exc
@@ -792,9 +825,10 @@ async def controller_preflight(
 ):
     """Connection checklist used by the *Test connection* button."""
     registry: ControllerRegistry = request.app.state.registry
+    guest = _user.is_guest
     try:
-        config = registry.config(controller)
-        client = registry.client(config.id)
+        config = registry.config_for(controller, guest=guest)
+        client = registry.client_for(config.id, guest=guest)
     except ControllerConfigError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -875,6 +909,11 @@ async def login(
     controller: str = Query("", max_length=64),
     _user: auth.User = Depends(require_csrf),
 ):
+    if _user.is_guest:
+        raise HTTPException(
+            status_code=403,
+            detail="The guest demo is read-only and cannot sign in to a controller.",
+        )
     registry: ControllerRegistry = request.app.state.registry
     try:
         config = registry.config(controller)
@@ -900,6 +939,11 @@ async def submit_totp(
     controller: str = Query("", max_length=64),
     _user: auth.User = Depends(require_csrf),
 ):
+    if _user.is_guest:
+        raise HTTPException(
+            status_code=403,
+            detail="The guest demo is read-only and cannot sign in to a controller.",
+        )
     registry: ControllerRegistry = request.app.state.registry
     try:
         config = registry.config(controller)
@@ -1307,11 +1351,15 @@ async def shared_report_html(request: Request, token: str):
 
 
 def _require_admin(user: auth.User) -> None:
+    if user.is_guest:
+        raise HTTPException(status_code=403, detail="The guest demo is read-only.")
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="Administrator role required.")
 
 
 def _require_editor(user: auth.User) -> None:
+    if user.is_guest:
+        raise HTTPException(status_code=403, detail="The guest demo is read-only.")
     if not user.can_edit:
         raise HTTPException(status_code=403, detail="Editor role required.")
 
@@ -1356,6 +1404,11 @@ async def create_app_user(
             body.password,
             body.role,
         )
+    except auth.ReservedUsernameError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="That username is reserved for the built-in guest demo.",
+        ) from exc
     except auth.AuthError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ValueError as exc:
@@ -1404,6 +1457,11 @@ async def delete_app_user(
     except ValueError as exc:
         if str(exc) == "cannot_delete_self":
             raise HTTPException(status_code=400, detail="You cannot delete your own account.") from exc
+        if str(exc) == "builtin_account":
+            raise HTTPException(
+                status_code=400,
+                detail="The guest demo is built in and cannot be deleted.",
+            ) from exc
         raise HTTPException(
             status_code=400,
             detail="The last administrator cannot be deleted. Create another admin first.",
@@ -1536,10 +1594,10 @@ async def save_version(
 async def download_version(
     request: Request,
     version_id: str,
-    _user: auth.User = Depends(require_user),
+    user: auth.User = Depends(require_user),
 ):
     row = request.app.state.store.get_version(version_id)
-    if not row:
+    if not row or not _version_visible(user, row):
         raise HTTPException(status_code=404, detail="Version not found.")
     filename = versions.download_name(row["name"])
     return Response(
@@ -1561,16 +1619,16 @@ async def version_diff(
     request: Request,
     version_id: str,
     against: str = Query("", max_length=64),
-    _user: auth.User = Depends(require_user),
+    user: auth.User = Depends(require_user),
 ):
     """What changed between a saved diagram and either another save or now."""
     store: Store = request.app.state.store
     row = store.get_version(version_id)
-    if not row:
+    if not row or not _version_visible(user, row):
         raise HTTPException(status_code=404, detail="Version not found.")
     if against:
         other = store.get_version(against)
-        if not other:
+        if not other or not _version_visible(user, other):
             raise HTTPException(status_code=404, detail="The comparison version was not found.")
         if not _version_facts(other):
             raise HTTPException(
@@ -1619,10 +1677,10 @@ async def version_diff(
 async def get_version(
     request: Request,
     version_id: str,
-    _user: auth.User = Depends(require_user),
+    user: auth.User = Depends(require_user),
 ):
     row = request.app.state.store.get_version(version_id)
-    if not row:
+    if not row or not _version_visible(user, row):
         raise HTTPException(status_code=404, detail="Version not found.")
     data = _summary(row)
     data["xml"] = row["xml"]
@@ -1636,6 +1694,9 @@ async def delete_version(
     user: auth.User = Depends(require_csrf),
 ):
     _require_editor(user)
+    row = request.app.state.store.get_version(version_id)
+    if not row or not _version_visible(user, row):
+        raise HTTPException(status_code=404, detail="Version not found.")
     if not request.app.state.store.delete_version(version_id):
         raise HTTPException(status_code=404, detail="Version not found.")
     return {"ok": True}

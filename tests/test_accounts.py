@@ -72,6 +72,69 @@ class AccountStoreTests(unittest.TestCase):
         self.assertIsNone(auth.resolve_session(self.store, second.token, 3600, 7200))
 
 
+class GuestAccountTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.store = Store(self._tmp.name, secret_key="test-secret")
+        self.addCleanup(self._tmp.cleanup)
+        self.addCleanup(self.store.close)
+
+    def test_guest_login_creates_read_only_session(self):
+        guest = auth.authenticate(self.store, "guest", "guest")
+        self.assertIsNotNone(guest)
+        self.assertEqual(guest.username, "guest")
+        self.assertEqual(guest.role, "viewer")
+        self.assertTrue(guest.is_guest)
+        self.assertFalse(guest.is_admin)
+        self.assertFalse(guest.can_edit)
+
+        session = auth.start_session(self.store, guest, 3600, 7200)
+        resolved = auth.resolve_session(self.store, session.token, 3600, 7200)
+        self.assertIsNotNone(resolved)
+        self.assertEqual(resolved.user.username, "guest")
+        self.assertTrue(resolved.user.is_guest)
+        self.assertFalse(resolved.user.can_edit)
+        self.assertEqual(resolved.csrf, session.csrf)
+
+    def test_guest_rejects_wrong_password_and_hidden_row_username(self):
+        self.assertIsNone(auth.authenticate(self.store, "guest", "Guest"))
+        self.assertIsNone(auth.authenticate(self.store, "guest", ""))
+        self.assertIsNone(auth.authenticate(self.store, "__unimapper_guest__", "guest"))
+        self.assertIsNone(auth.authenticate(self.store, "__unimapper_guest__", "builtin:guest-demo"))
+        ok = auth.authenticate(self.store, "GUEST", "guest")
+        self.assertIsNotNone(ok)
+        self.assertTrue(ok.is_guest)
+
+    def test_guest_is_hidden_from_accounts_and_setup_counts_real_users(self):
+        self.assertEqual(self.store.count_users(), 0)
+        self.assertEqual(self.store.count_admins(), 0)
+        self.assertEqual(self.store.list_users(), [])
+        record = self.store.create_first_admin("admin", auth.hash_password("a-long-password"))
+        self.assertEqual(record["username"], "admin")
+        self.assertEqual(self.store.count_users(), 1)
+        self.assertEqual([row["username"] for row in self.store.list_users()], ["admin"])
+
+        with self.assertRaises(ValueError) as reserved:
+            self.store.create_user("Guest", auth.hash_password("another-long-password"), "viewer")
+        self.assertEqual(str(reserved.exception), "username_reserved")
+        with self.assertRaises(auth.AuthError):
+            auth.create_user(self.store, "guest", "another-long-password", "viewer")
+
+        hidden = self.store.get_builtin_guest()
+        self.assertIsNotNone(hidden)
+        self.assertIsNone(self.store.get_user(int(hidden["id"])))
+        self.assertFalse(self.store.set_user_password(int(hidden["id"]), "changed"))
+        with self.assertRaises(ValueError) as builtin:
+            self.store.delete_user(int(hidden["id"]))
+        self.assertEqual(str(builtin.exception), "builtin_account")
+
+    def test_setup_rejects_reserved_guest_username(self):
+        with self.assertRaises(ValueError) as reserved:
+            self.store.create_first_admin("guest", auth.hash_password("a-long-password"))
+        self.assertEqual(str(reserved.exception), "username_reserved")
+        self.assertEqual(self.store.count_users(), 0)
+
+
 class VersionTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

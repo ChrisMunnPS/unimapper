@@ -283,7 +283,7 @@
   <dialog id="appLoginDialog" class="dialog">
     <form id="appLoginForm">
       <h2>Sign in to UniMapper</h2>
-      <p class="hint">Use a local account created by an administrator.</p>
+      <p class="hint">Use a local account created by an administrator, or open the built-in guest demo.</p>
       <label class="field">
         <span>Username</span>
         <input id="appUsername" autocomplete="username" required>
@@ -293,6 +293,10 @@
         <input id="appPassword" type="password" autocomplete="current-password" required>
       </label>
       <p id="appLoginError" class="error"></p>
+      <div class="guest-demo">
+        <p class="hint"><strong>Just exploring?</strong> Open the guest demo with <code>guest</code> / <code>guest</code>. It shows sample data only and is read-only; exit it from the account menu to sign in with your real account.</p>
+        <button id="appGuestBtn" class="btn" type="button">Open guest demo</button>
+      </div>
       <div class="dialog-actions">
         <button id="appLoginCancel" class="btn ghost" type="button">Cancel</button>
         <button id="appLoginSubmit" class="btn primary" type="submit">Sign in</button>

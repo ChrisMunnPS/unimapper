@@ -16,6 +16,12 @@ from typing import Any, Optional
 from cryptography.fernet import Fernet, InvalidToken
 
 ROLES = ("admin", "editor", "viewer")
+# Built-in guest demo account. A hidden row keeps the sessions table's user
+# foreign key intact without exposing a real, editable account. The session
+# layer presents it to callers as the public "guest" viewer.
+GUEST_ROW_USERNAME = "__unimapper_guest__"
+GUEST_PASSWORD_SENTINEL = "builtin:guest-demo"
+RESERVED_USERNAMES = frozenset({"guest", GUEST_ROW_USERNAME})
 
 
 def _derive_key(secret: str) -> bytes:
@@ -158,6 +164,15 @@ class Store:
             "create index if not exists diagram_versions_controller "
             "on diagram_versions(controller, site, created_at desc)"
         )
+        # Seed the built-in guest row used only as a session owner. It is not
+        # counted for setup, never listed as a local account and cannot log in
+        # with a password (auth.authenticate handles the public guest/guest).
+        now = time.time()
+        self._conn.execute(
+            "insert or ignore into users(username, password_hash, role, created_at, updated_at) "
+            "values(?, ?, 'viewer', ?, ?)",
+            (GUEST_ROW_USERNAME, GUEST_PASSWORD_SENTINEL, now, now),
+        )
         self._conn.commit()
         _restrict(db_path)
         key = _derive_key(secret_key) if secret_key else self._load_key()
@@ -231,6 +246,8 @@ class Store:
     def create_user(self, username: str, password_hash: str, role: str) -> dict:
         if role not in ROLES:
             raise ValueError("invalid_role")
+        if (username or "").strip().lower() in RESERVED_USERNAMES:
+            raise ValueError("username_reserved")
         now = time.time()
         with self._lock:
             try:
@@ -250,9 +267,17 @@ class Store:
 
     def create_first_admin(self, username: str, password_hash: str) -> dict:
         """Create the initial account, but only while the users table is empty."""
+        if (username or "").strip().lower() in RESERVED_USERNAMES:
+            raise ValueError("username_reserved")
         now = time.time()
         with self._lock:
-            if self._conn.execute("select count(*) from users").fetchone()[0] > 0:
+            if (
+                self._conn.execute(
+                    "select count(*) from users where username <> ? collate nocase",
+                    (GUEST_ROW_USERNAME,),
+                ).fetchone()[0]
+                > 0
+            ):
                 raise ValueError("setup_complete")
             try:
                 cursor = self._conn.execute(
@@ -273,50 +298,72 @@ class Store:
         with self._lock:
             row = self._conn.execute(
                 "select id, username, password_hash, role, created_at, updated_at "
-                "from users where username = ? collate nocase",
-                (username,),
+                "from users where username = ? collate nocase and username <> ? collate nocase",
+                (username, GUEST_ROW_USERNAME),
+            ).fetchone()
+        return self._user(row)
+
+    def get_builtin_guest(self) -> Optional[dict]:
+        with self._lock:
+            row = self._conn.execute(
+                "select id, username, role from users where username = ? collate nocase",
+                (GUEST_ROW_USERNAME,),
             ).fetchone()
         return self._user(row)
 
     def get_user(self, user_id: int) -> Optional[dict]:
         with self._lock:
             row = self._conn.execute(
-                "select id, username, role, created_at, updated_at from users where id = ?",
-                (user_id,),
+                "select id, username, role, created_at, updated_at from users "
+                "where id = ? and username <> ? collate nocase",
+                (user_id, GUEST_ROW_USERNAME),
             ).fetchone()
         return self._user(row)
 
     def list_users(self) -> list[dict]:
         with self._lock:
             rows = self._conn.execute(
-                "select id, username, role, created_at, updated_at from users order by username collate nocase"
+                "select id, username, role, created_at, updated_at from users "
+                "where username <> ? collate nocase order by username collate nocase",
+                (GUEST_ROW_USERNAME,),
             ).fetchall()
         return [dict(row) for row in rows]
 
     def count_users(self) -> int:
         with self._lock:
-            row = self._conn.execute("select count(*) from users").fetchone()
+            row = self._conn.execute(
+                "select count(*) from users where username <> ? collate nocase",
+                (GUEST_ROW_USERNAME,),
+            ).fetchone()
         return int(row[0]) if row else 0
 
     def count_admins(self) -> int:
         with self._lock:
-            row = self._conn.execute("select count(*) from users where role = 'admin'").fetchone()
+            row = self._conn.execute(
+                "select count(*) from users where role = 'admin' and username <> ? collate nocase",
+                (GUEST_ROW_USERNAME,),
+            ).fetchone()
         return int(row[0]) if row else 0
 
     def set_user_password(self, user_id: int, password_hash: str) -> bool:
         with self._lock:
             cursor = self._conn.execute(
-                "update users set password_hash = ?, updated_at = ? where id = ?",
-                (password_hash, time.time(), user_id),
+                "update users set password_hash = ?, updated_at = ? "
+                "where id = ? and username <> ? collate nocase",
+                (password_hash, time.time(), user_id, GUEST_ROW_USERNAME),
             )
             self._conn.commit()
         return cursor.rowcount > 0
 
     def delete_user(self, user_id: int, acting_user_id: Optional[int] = None) -> bool:
         with self._lock:
-            row = self._conn.execute("select role from users where id = ?", (user_id,)).fetchone()
+            row = self._conn.execute(
+                "select role, username from users where id = ?", (user_id,)
+            ).fetchone()
             if not row:
                 return False
+            if str(row["username"]).lower() == GUEST_ROW_USERNAME.lower():
+                raise ValueError("builtin_account")
             if acting_user_id is not None and int(user_id) == int(acting_user_id):
                 raise ValueError("cannot_delete_self")
             if row["role"] == "admin":

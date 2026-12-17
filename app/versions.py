@@ -74,7 +74,7 @@ def snapshot_revision(snapshot: Snapshot) -> str:
         clients.append(
             [
                 (client.mac or "").lower(),
-                client.hostname,
+                client.display_name,
                 client.ip,
                 client.wired,
                 (client.switch_mac or "").lower(),

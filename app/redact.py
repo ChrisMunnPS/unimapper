@@ -89,8 +89,9 @@ def redact_snapshot(snapshot: Snapshot, *, controller: str = "hidden for shared 
         client.switch_mac = macs.get(client.switch_mac)
         client.ap_mac = macs.get(client.ap_mac)
         client.ip = ips.get(client.ip)
-        if (client.hostname or "").strip():
+        if (client.hostname or "").strip() or (client.alias or "").strip():
             client.hostname = f"Client {index}"
+            client.alias = ""
 
     for network in redacted.networks:
         if network.subnet:
@@ -133,6 +134,8 @@ def sensitive_values(snapshot: Snapshot) -> list[str]:
                 values.append(value)
         if client.hostname:
             values.append(client.hostname)
+        if client.alias:
+            values.append(client.alias)
     for network in snapshot.networks:
         for value in (network.subnet, network.gateway, network.dhcp_start, network.dhcp_stop):
             if value:

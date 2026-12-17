@@ -42,6 +42,13 @@ MAX_INVENTORY = 1000
 MAX_VLANS = 64
 MAX_VLAN_PAGES = 12
 MAX_VLAN_CLIENTS = 24
+# Locations page geometry. Containers use absolute coordinates on the graph;
+# the draw.io emitter converts children to parent-relative cells.
+LOCATION_PAD = 18.0
+LOCATION_HEADER = 36.0
+LOCATION_GAP = 24.0
+RACK_GAP = 18.0
+CARD_GAP = 10.0
 
 
 def build_pages(
@@ -99,7 +106,7 @@ def _client_pool(snapshot: Snapshot, filters: Filters) -> list[Client]:
                 and f"{canonical_mac(c.switch_mac)}:{c.switch_port}" in hidden
             )
         ]
-    pool.sort(key=lambda c: (not c.wired, (c.hostname or c.ip or c.mac).lower()))
+    pool.sort(key=lambda c: (not c.wired, (c.display_name or c.ip or c.mac).lower()))
     return pool
 
 
@@ -512,7 +519,7 @@ def _vlan_pages(
             node = Node(
                 id=f"n:inv:{slug(canonical_mac(client.mac))}",
                 kind="inventory",
-                label=labels.get(client.mac, client.hostname or client.mac),
+                label=labels.get(client.mac, client.display_name or client.mac),
                 sublabel=" · ".join(bits),
                 width=CARD_WIDTH,
                 height=CARD_HEIGHT,
@@ -713,139 +720,260 @@ def _wifi_page(
 
 
 def _locations_page(snapshot: Snapshot, devices: list[Device]) -> Optional[Graph]:
-    """Devices grouped by the operator's building/rack tags.
+    """Devices grouped into nested building and rack containers.
 
     UniFi does not expose floor or rack metadata, so this page uses the same
     explicit convention as the rest of UniMapper: tag a device ``building:HQ``
-    or ``rack:R12`` and it appears under that group. A device can belong to one
-    building and one rack, which mirrors how the tags are normally used.
+    or ``rack:R12`` and it appears inside that group. Buildings hold racks,
+    racks hold device cards, and devices without a rack sit directly in their
+    building. A rack without a building tag becomes a standalone container.
     """
-    entries: dict[str, dict] = {}
+    building_names: dict[str, str] = {}
+    unracked: dict[str, list[Device]] = defaultdict(list)
+    building_racks: dict[str, dict[str, list[Device]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    standalone_racks: dict[str, list[Device]] = defaultdict(list)
+
     for device in devices:
-        for kind, name in group_tags(device.tags):
-            gid = group_id(kind, name)
-            entry = entries.setdefault(
-                gid, {"kind": kind, "name": name, "devices": []}
-            )
-            entry["devices"].append(device)
-    if not entries:
+        tags = group_tags(device.tags)
+        building = next((name for kind, name in tags if kind == "building"), "")
+        rack = next((name for kind, name in tags if kind == "rack"), "")
+        if building:
+            building_names[group_id("building", building)] = building
+            if rack:
+                building_racks[building][rack].append(device)
+            else:
+                unracked[building].append(device)
+        elif rack:
+            standalone_racks[rack].append(device)
+
+    if not building_names and not standalone_racks:
         return None
 
-    racks_in_building: dict[str, set[str]] = defaultdict(set)
-    buildings_of_rack: dict[str, set[str]] = defaultdict(set)
-    for gid, entry in entries.items():
-        for device in entry["devices"]:
-            for kind, name in group_tags(device.tags):
-                if entry["kind"] == "building" and kind == "rack":
-                    racks_in_building[gid].add(group_id(kind, name))
-                elif entry["kind"] == "rack" and kind == "building":
-                    buildings_of_rack[gid].add(name)
+    def members(items: list[Device]) -> list[Device]:
+        unique = {canonical_mac(device.mac): device for device in items}
+        return sorted(
+            unique.values(),
+            key=lambda device: (device.name or device.mac).lower(),
+        )
 
-    building_count = sum(1 for entry in entries.values() if entry["kind"] == "building")
-    rack_count = sum(1 for entry in entries.values() if entry["kind"] == "rack")
+    def card(device: Device) -> Node:
+        sublabel = " · ".join(
+            part
+            for part in (
+                device.ip,
+                device.model_name or device.family or "device",
+            )
+            if part
+        )
+        return _node_device(device, sublabel)
+
+    def make_rack(
+        name: str,
+        items: list[Device],
+        building: str,
+        building_gid: str,
+    ) -> tuple[Node, list[Node]]:
+        cards = [card(device) for device in members(items)]
+        width = max([LOCATION_PAD * 2 + 200.0] + [item.width + 2 * LOCATION_PAD for item in cards])
+        content = sum(item.height for item in cards) + CARD_GAP * max(0, len(cards) - 1)
+        height = LOCATION_HEADER + content + LOCATION_PAD
+        ports = sum(len(device.ports) for device in members(items))
+        bits = [f"{len(cards)} device{'s' if len(cards) != 1 else ''}"]
+        if building:
+            bits.append(f"in {building}")
+        bits.append(f"{ports} port{'s' if ports != 1 else ''}")
+        rack_id = (
+            f"{building_gid}:rack:{slug(name)}"
+            if building_gid
+            else group_id("rack", name)
+        )
+        node = Node(
+            id=rack_id,
+            kind="rack",
+            label=f"Rack · {name}",
+            sublabel=" · ".join(bits),
+            width=width,
+            height=height,
+            meta={
+                "container": True,
+                "group_kind": "rack",
+                "group_name": name,
+                "tooltip": " · ".join(
+                    [
+                        f"Rack {name}",
+                        f"in {building}" if building else "no building tag",
+                        f"{len(cards)} device{'s' if len(cards) != 1 else ''}",
+                        f"{ports} port{'s' if ports != 1 else ''}",
+                        ", ".join(device.name or device.mac for device in members(items)[:8]),
+                    ]
+                ),
+            },
+        )
+        for item in cards:
+            item.parent = node.id
+        return node, cards
+
+    building_count = len(building_names)
+    rack_count = sum(len(racks) for racks in building_racks.values()) + len(
+        standalone_racks
+    )
     title = _section(
         f"Buildings and racks — {snapshot.site_name or snapshot.site}",
         f"{building_count} building{'s' if building_count != 1 else ''} · "
         f"{rack_count} rack{'s' if rack_count != 1 else ''} · "
         f"{len(devices)} device{'s' if len(devices) != 1 else ''} in scope",
     )
-    nodes: dict[str, Node] = {title.id: title}
-    edges: list[Edge] = []
-    left: list[Node] = []
-    right: dict[str, Node] = {}
 
-    def location_key(item: tuple[str, dict]) -> tuple:
-        gid, entry = item
-        return (entry["kind"] != "building", entry["name"].lower(), gid)
+    ordered: list[Node] = [title]
+    y = MARGIN + TITLE_HEIGHT + TITLE_GAP
+    width = title.width + 2 * MARGIN
+    building_blocks: list[tuple[Node, list[tuple[Node, list[Node]]], list[Node]]] = []
 
-    for gid, entry in sorted(entries.items(), key=location_key):
-        members = sorted(
-            {device.mac.lower(): device for device in entry["devices"]}.values(),
-            key=lambda device: (device.name or device.mac).lower(),
+    for building_gid, building in sorted(
+        building_names.items(), key=lambda item: item[1].lower()
+    ):
+        racks: list[tuple[Node, list[Node]]] = []
+        rack_members: list[Device] = []
+        for rack_name, items in sorted(
+            building_racks.get(building, {}).items(), key=lambda item: item[0].lower()
+        ):
+            rack, cards = make_rack(rack_name, items, building, building_gid)
+            racks.append((rack, cards))
+            rack_members.extend(items)
+
+        loose = [card(device) for device in members(unracked.get(building, []))]
+        all_devices = members([*rack_members, *unracked.get(building, [])])
+        ports = sum(len(device.ports) for device in all_devices)
+        rack_row_width = (
+            sum(rack.width for rack, _cards in racks)
+            + RACK_GAP * max(0, len(racks) - 1)
         )
-        ports = sum(len(device.ports) for device in members)
-        bits = [f"{len(members)} device{'s' if len(members) != 1 else ''}"]
-        if entry["kind"] == "building" and racks_in_building.get(gid):
-            racks = len(racks_in_building[gid])
-            bits.append(f"{racks} rack{'s' if racks != 1 else ''}")
-        elif entry["kind"] == "rack" and buildings_of_rack.get(gid):
-            bits.append("in " + ", ".join(sorted(buildings_of_rack[gid])))
+        rack_row_height = max((rack.height for rack, _cards in racks), default=0.0)
+        loose_width = max((item.width for item in loose), default=0.0)
+        loose_height = sum(item.height for item in loose) + CARD_GAP * max(
+            0, len(loose) - 1
+        )
+        block_width = max(rack_row_width, loose_width, 260.0) + 2 * LOCATION_PAD
+        block_height = (
+            LOCATION_HEADER
+            + rack_row_height
+            + (CARD_GAP if racks and loose else 0.0)
+            + loose_height
+            + LOCATION_PAD
+        )
+        bits = [f"{len(all_devices)} device{'s' if len(all_devices) != 1 else ''}"]
+        if racks:
+            bits.append(f"{len(racks)} rack{'s' if len(racks) != 1 else ''}")
         bits.append(f"{ports} port{'s' if ports != 1 else ''}")
-        group = Node(
-            id=gid,
-            kind="location",
-            label=f"{entry['kind'].title()} · {entry['name']}",
+        building_node = Node(
+            id=building_gid,
+            kind="building",
+            label=f"Building · {building}",
             sublabel=" · ".join(bits),
-            width=240.0,
-            height=60.0,
+            width=block_width,
+            height=block_height,
             meta={
-                "group_kind": entry["kind"],
-                "group_name": entry["name"],
+                "container": True,
+                "group_kind": "building",
+                "group_name": building,
                 "tooltip": " · ".join(
                     [
-                        f"{entry['kind'].title()} {entry['name']}",
-                        *bits,
-                        ", ".join(device.name or device.mac for device in members[:8]),
+                        f"Building {building}",
+                        f"{len(racks)} rack{'s' if len(racks) != 1 else ''}",
+                        f"{len(all_devices)} device{'s' if len(all_devices) != 1 else ''}",
+                        f"{ports} port{'s' if ports != 1 else ''}",
+                        ", ".join(device.name or device.mac for device in all_devices[:8]),
                     ]
                 ),
             },
         )
-        left.append(group)
-        nodes[group.id] = group
+        for rack, _cards in racks:
+            rack.parent = building_node.id
+        for item in loose:
+            item.parent = building_node.id
+        building_blocks.append((building_node, racks, loose))
 
-        for device in members:
-            node = right.get(device.mac.lower())
-            if node is None:
-                node = _node_device(
-                    device,
-                    " · ".join(
-                        part
-                        for part in (
-                            device.ip,
-                            device.model_name or device.family or "device",
-                        )
-                        if part
-                    ),
-                )
-                right[device.mac.lower()] = node
-                nodes[node.id] = node
-            edges.append(
-                Edge(
-                    id=edge_id("location", gid, device.mac),
-                    source=group.id,
-                    target=node.id,
-                    kind="location",
-                    meta={"horizontal": True},
-                )
-            )
+    for building_node, racks, loose in building_blocks:
+        building_node.x = MARGIN
+        building_node.y = y
+        rack_x = building_node.x + LOCATION_PAD
+        rack_y = building_node.y + LOCATION_HEADER
+        for rack, cards in racks:
+            rack.x = rack_x
+            rack.y = rack_y
+            card_y = rack.y + LOCATION_HEADER
+            for item in cards:
+                item.x = rack.x + LOCATION_PAD
+                item.y = card_y
+                card_y += item.height + CARD_GAP
+            rack_x += rack.width + RACK_GAP
+        loose_y = rack_y + max((rack.height for rack, _cards in racks), default=0.0)
+        if racks and loose:
+            loose_y += CARD_GAP
+        for item in loose:
+            item.x = building_node.x + LOCATION_PAD
+            item.y = loose_y
+            loose_y += item.height + CARD_GAP
+        width = max(width, building_node.right + MARGIN)
+        y += building_node.height + LOCATION_GAP
+        ordered.append(building_node)
+        for rack, cards in racks:
+            ordered.append(rack)
+            ordered.extend(cards)
+        ordered.extend(loose)
+
+    for rack_name, items in sorted(
+        standalone_racks.items(), key=lambda item: item[0].lower()
+    ):
+        rack, cards = make_rack(rack_name, items, "", "")
+        rack.x = MARGIN
+        rack.y = y
+        card_y = rack.y + LOCATION_HEADER
+        for item in cards:
+            item.x = rack.x + LOCATION_PAD
+            item.y = card_y
+            card_y += item.height + CARD_GAP
+        width = max(width, rack.right + MARGIN)
+        y += rack.height + LOCATION_GAP
+        ordered.append(rack)
+        ordered.extend(cards)
 
     graph = Graph(
         title="Locations",
-        nodes=list(nodes.values()),
-        edges=edges,
+        nodes=ordered,
+        edges=[],
         legend=False,
     )
-    _column_layout(graph, title, left, list(right.values()))
+    graph.width = width
+    graph.height = max(y - LOCATION_GAP + MARGIN, MARGIN + TITLE_HEIGHT)
     graph.stats = {
         "page": "Locations",
-        "groups": len(entries),
-        "buildings": sum(1 for entry in entries.values() if entry["kind"] == "building"),
-        "racks": sum(1 for entry in entries.values() if entry["kind"] == "rack"),
-        "devices": len(right),
+        "groups": building_count + rack_count,
+        "buildings": building_count,
+        "racks": rack_count,
+        "devices": sum(
+            len(members(items))
+            for racks in building_racks.values()
+            for items in racks.values()
+        )
+        + sum(len(members(items)) for items in standalone_racks.values())
+        + sum(len(members(items)) for items in unracked.values()),
     }
     return graph
 
 
 def _unique_labels(clients: list[Client]) -> dict[str, str]:
-    """Human labels keyed by MAC, disambiguating reused hostnames."""
+    """Human labels keyed by MAC, disambiguating reused names."""
     groups: dict[str, list[Client]] = defaultdict(list)
     for client in clients:
-        name = (client.hostname or "").strip()
+        name = client.display_name
         if name:
             groups[name.lower()].append(client)
     labels: dict[str, str] = {}
     for client in clients:
-        name = (client.hostname or "").strip()
+        name = client.display_name
         if not name:
             labels[client.mac] = client.ip or client.mac
             continue
@@ -940,7 +1068,7 @@ def _clients_page(
         card = Node(
             id=f"n:inv:{slug(mac)}",
             kind="inventory",
-            label=labels.get(client.mac, client.hostname or client.mac),
+            label=labels.get(client.mac, client.display_name or client.mac),
             sublabel=" · ".join(bits),
             width=CARD_WIDTH,
             height=CARD_HEIGHT,

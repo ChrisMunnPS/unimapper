@@ -31,6 +31,12 @@ services:
       DRAWIO_URL: ${DRAWIO_URL:-http://localhost:8080}
       DRAWIO_EMBED: ${DRAWIO_EMBED:-true}
       SECRET_KEY: ${SECRET_KEY:-}
+      SNAPSHOT_TTL: ${SNAPSHOT_TTL:-45}
+      # Optional keepalive pings for offline wired IPv4 clients (off by default).
+      CLIENT_PING_ENABLED: ${CLIENT_PING_ENABLED:-false}
+      CLIENT_PING_INTERVAL: ${CLIENT_PING_INTERVAL:-300}
+      CLIENT_PING_TIMEOUT: ${CLIENT_PING_TIMEOUT:-2}
+      CLIENT_PING_LIMIT: ${CLIENT_PING_LIMIT:-200}
     volumes:
       - ./data:/data
     restart: unless-stopped

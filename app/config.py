@@ -63,6 +63,16 @@ class Settings(BaseSettings):
     snapshot_ttl: int = 45
     request_timeout: int = 20
 
+    # Optional keepalive pings. Proxmox LXC containers that are running but idle
+    # can slip out of the controller's client list; one echo request reminds
+    # the controller they are alive. Off by default and read-only against the
+    # controller: nothing is saved back to it. Only wired IPv4 clients that the
+    # controller currently marks offline are pinged.
+    client_ping_enabled: bool = False
+    client_ping_interval: int = 300  # seconds between cycles
+    client_ping_timeout: int = 2  # seconds per echo request
+    client_ping_limit: int = 200  # at most this many clients per cycle
+
     def resolved_controller_url(self) -> str:
         url = (self.controller_url or "").strip().rstrip("/")
         if url and "://" not in url:

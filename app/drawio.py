@@ -93,8 +93,9 @@ def _emit_diagram(parent: ET.Element, graph: Graph, name: str, diagram_id: str) 
     # SVG preview instead of letting connectors cross over the cards.
     for edge in graph.edges:
         _emit_edge(root, edge, graph)
+    node_map = {node.id: node for node in graph.nodes}
     for node in graph.nodes:
-        _emit_node(root, node)
+        _emit_node(root, node, node_map)
     if graph.legend:
         legend_x = max(24.0, (width - legend.WIDTH) / 2)
         legend.emit_drawio(root, legend_x, content_height + 8)
@@ -116,10 +117,14 @@ def _unique_diagram_id(title: str, used: set[str]) -> str:
     return candidate
 
 
-def _emit_node(root: ET.Element, node: Node) -> None:
+def _emit_node(root: ET.Element, node: Node, nodes: dict[str, Node]) -> None:
     label = _label_html(node)
     tooltip = _tooltip(node)
     tags = ",".join(filter(None, [node.kind, *node.meta.get("tags", [])]))
+    parent = node.parent or "1"
+    parent_node = nodes.get(parent) if parent != "1" else None
+    x = node.x - parent_node.x if parent_node else node.x
+    y = node.y - parent_node.y if parent_node else node.y
     user = ET.SubElement(
         root,
         "UserObject",
@@ -131,15 +136,15 @@ def _emit_node(root: ET.Element, node: Node) -> None:
         {
             "style": _node_style(node),
             "vertex": "1",
-            "parent": "1",
+            "parent": parent,
         },
     )
     ET.SubElement(
         cell,
         "mxGeometry",
         {
-            "x": _num(node.x),
-            "y": _num(node.y),
+            "x": _num(x),
+            "y": _num(y),
             "width": _num(node.width),
             "height": _num(node.height),
             "as": "geometry",
@@ -470,7 +475,35 @@ def _emit_edge(root: ET.Element, edge: Edge, graph: Graph) -> None:
             "target": target.id,
         },
     )
-    ET.SubElement(cell, "mxGeometry", {"relative": "1", "as": "geometry"})
+    geometry = ET.SubElement(cell, "mxGeometry", {"relative": "1", "as": "geometry"})
+    offset_x, offset_y = _edge_label_offset(source, target, edge)
+    if offset_x or offset_y:
+        # draw.io paints edge labels on the line by default. A pixel offset
+        # lifts horizontal labels above the run and places vertical labels
+        # beside it, so text never sits on top of a link.
+        ET.SubElement(
+            geometry,
+            "mxPoint",
+            {"x": _num(offset_x), "y": _num(offset_y), "as": "offset"},
+        )
+
+
+def _edge_label_offset(
+    source: Node, target: Node, edge: Edge
+) -> tuple[float, float]:
+    """Perpendicular label offset for draw.io's orthogonal edge routing."""
+    if edge.meta.get("horizontal"):
+        return 0.0, -12.0
+    dx = abs(target.x - source.x)
+    dy = abs(target.y - source.y)
+    if dx < 24:
+        # A straight vertical uplink: put the label to the right of the line.
+        return 14.0, 0.0
+    if dy < 24:
+        return 0.0, -12.0
+    # Orthogonal routes have a horizontal middle segment, so lift the label
+    # into the clear corridor above it.
+    return 0.0, -12.0
 
 
 def _anchors(source: Node, target: Node, edge: Edge) -> tuple[float, float, float, float]:
@@ -709,6 +742,16 @@ def _node_style(node: Node) -> str:
         return (
             "rounded=1;whiteSpace=wrap;html=1;fillColor=#fff7ed;strokeColor=#f59e0b;"
             "strokeWidth=2;fontColor=#7c2d12;fontSize=11;"
+        )
+    if node.kind in ("building", "rack"):
+        # A real draw.io container: children use parent-relative geometry and
+        # move with the box. Buildings get a softer fill than racks.
+        fill, stroke = ("#f8fafc", "#cbd5e1") if node.kind == "building" else ("#ffffff", "#94a3b8")
+        return (
+            "rounded=1;whiteSpace=wrap;html=1;container=1;collapsible=0;"
+            "recursiveResize=0;"
+            f"fillColor={fill};strokeColor={stroke};fontColor=#0f172a;"
+            "verticalAlign=top;align=left;spacingLeft=12;spacingTop=6;fontSize=11;"
         )
     if node.kind == "client":
         return "whiteSpace=wrap;html=1;align=center;verticalAlign=middle;rounded=1;fillColor=#f8fafc;strokeColor=#94a3b8;fontColor=#0f172a;fontSize=9;"

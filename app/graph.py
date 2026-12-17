@@ -448,7 +448,7 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
         pool = [c for c in pool if c.wired]
     if filters.vlan is not None:
         pool = [c for c in pool if c.vlan == filters.vlan]
-    pool.sort(key=lambda c: (not c.wired, (c.hostname or c.ip or c.mac).lower()))
+    pool.sort(key=lambda c: (not c.wired, (c.display_name or c.ip or c.mac).lower()))
 
     hide_ports = set(filters.hide_ports)
     collapse_ports = set(filters.collapse_ports)
@@ -499,12 +499,13 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
     )
     unattached = 0
 
-    # Two devices can genuinely share a hostname (a VM and a physical box, or a
-    # stale controller record). Tell them apart in the diagram instead of
-    # showing two identical labels, and warn that the controller has duplicates.
+    # Two devices can genuinely share a name (a VM and a physical box, or a
+    # stale controller record). Aliases win over DHCP hostnames; when the
+    # resulting display names still collide, tell them apart in the diagram
+    # instead of showing two identical labels, and warn the operator.
     hostname_groups: dict[str, list] = defaultdict(list)
     for client in pool:
-        name = (client.hostname or "").strip()
+        name = client.display_name
         if name:
             hostname_groups[name.lower()].append(client)
     duplicate_names = {
@@ -512,7 +513,7 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
     }
 
     def client_label(client) -> str:
-        name = (client.hostname or "").strip()
+        name = client.display_name
         if not name:
             return client.mac
         if name.lower() not in duplicate_names:
@@ -577,7 +578,7 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
                 "essids": essids,
                 "essid": essids[0] if len(essids) == 1 else "",
                 "online": any(member.online for member in members),
-                "names": [member.hostname or member.ip or member.mac for member in members[:6]],
+                "names": [member.display_name or member.ip or member.mac for member in members[:6]],
             },
         )
         edges.append(
@@ -669,14 +670,15 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
     if duplicate_names:
         names = sorted(duplicate_names)
         detail = ", ".join(
-            f'"{duplicate_names[name][0].hostname}" x{len(duplicate_names[name])}'
+            f'"{duplicate_names[name][0].display_name}" x{len(duplicate_names[name])}'
             for name in names[:3]
         )
         if len(names) > 3:
             detail += f" and {len(names) - 3} more"
         warnings.append(
-            f"{len(names)} hostname{'s' if len(names) != 1 else ''} used by more than one client "
-            f"({detail}). They are separate MAC addresses, so both may be real devices. "
+            f"{len(names)} client name{'s' if len(names) != 1 else ''} used by more than one client "
+            f"({detail}). They are separate MAC addresses, so both may be real devices; a "
+            "controller can also hold a stale DHCP hostname for a reused address. "
             "Verify them in your UniFi console and remove any stale client record."
         )
 

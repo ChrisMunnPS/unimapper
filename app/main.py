@@ -26,6 +26,7 @@ from app import (
     facts,
     handover,
     icons,
+    keepalive,
     layout,
     pages,
     preflight,
@@ -280,9 +281,22 @@ async def lifespan(app: FastAPI):
             "APP_AUTH=local with no accounts: complete first-run setup at / "
             "before exposing this service."
         )
+    app.state.keepalive = None
+    if settings.client_ping_enabled:
+        worker = keepalive.KeepaliveWorker(settings, registry)
+        worker.start()
+        app.state.keepalive = worker
+        logger.info(
+            "Client keepalive pings enabled: every %ss, timeout %ss, up to %s clients/cycle",
+            settings.client_ping_interval,
+            settings.client_ping_timeout,
+            settings.client_ping_limit,
+        )
     try:
         yield
     finally:
+        if getattr(app.state, "keepalive", None):
+            await app.state.keepalive.stop()
         await registry.close()
         store.close()
 
@@ -715,6 +729,11 @@ async def status(
         "app_auth": settings.app_auth,
         "user": _user_json(user),
         "can_manage_users": user.is_admin,
+        "keepalive": (
+            request.app.state.keepalive.status()
+            if getattr(request.app.state, "keepalive", None)
+            else {"enabled": False}
+        ),
     }
 
 

@@ -107,6 +107,10 @@ class Device:
 class Client:
     mac: str
     hostname: str = ""
+    # Operator-supplied name from the UniFi client list. Aliases are curated,
+    # so they win over the DHCP-supplied hostname (which can be stale when the
+    # controller reuses an address).
+    alias: str = ""
     ip: str = ""
     wired: bool = True
     switch_mac: str = ""
@@ -117,6 +121,15 @@ class Client:
     vlan: Optional[int] = None
     network_id: str = ""
     online: bool = True
+
+    @property
+    def display_name(self) -> str:
+        """Alias first, then DHCP hostname, then the MAC address."""
+        return (
+            (self.alias or "").strip()
+            or (self.hostname or "").strip()
+            or (self.mac or "").strip()
+        )
 
 
 @dataclass
@@ -220,6 +233,10 @@ class Node:
     meta: dict = field(default_factory=dict)
     x: float = 0
     y: float = 0
+    # Optional container cell. Locations nests devices inside racks and racks
+    # inside buildings; coordinates stay absolute on the graph and the draw.io
+    # emitter converts them to parent-relative geometry.
+    parent: str = ""
 
     @property
     def right(self) -> float:

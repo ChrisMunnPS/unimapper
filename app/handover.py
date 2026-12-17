@@ -90,7 +90,7 @@ def _client_csv(snapshot: Snapshot) -> bytes:
         (device.mac or "").lower(): device.name or device.mac for device in snapshot.devices
     }
     rows = []
-    for client in sorted(snapshot.clients, key=lambda item: (item.hostname or "").lower()):
+    for client in sorted(snapshot.clients, key=lambda item: (item.display_name or "").lower()):
         if client.wired:
             via = device_names.get((client.switch_mac or "").lower(), client.switch_mac or "")
             port = client.switch_port
@@ -99,7 +99,7 @@ def _client_csv(snapshot: Snapshot) -> bytes:
             connection = device_names.get((client.ap_mac or "").lower(), client.ap_mac or "")
         rows.append(
             [
-                client.hostname,
+                client.display_name,
                 client.mac,
                 client.ip,
                 "wired" if client.wired else "wireless",

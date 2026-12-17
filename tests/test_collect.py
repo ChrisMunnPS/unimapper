@@ -75,6 +75,34 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(client.switch_port, 4)
         self.assertEqual(client.vlan, 20)
 
+    def test_alias_is_kept_separate_from_dhcp_hostname(self):
+        # The legacy client list uses `name` for the operator's alias and
+        # `hostname` for the DHCP-supplied name. They are not interchangeable.
+        legacy = collect.client_from_legacy(
+            {"mac": "38:a6:ce:a6:e8:34", "name": "Sky Q Top Box", "hostname": "wazuh"},
+            {},
+        )
+        self.assertEqual(legacy.alias, "Sky Q Top Box")
+        self.assertEqual(legacy.hostname, "wazuh")
+        self.assertEqual(legacy.display_name, "Sky Q Top Box")
+
+        no_alias = collect.client_from_legacy(
+            {"mac": "38:a6:ce:a6:e8:35", "hostname": "configarr"}, {}
+        )
+        self.assertEqual(no_alias.alias, "")
+        self.assertEqual(no_alias.display_name, "configarr")
+
+        integration = collect.client_from_integration(
+            {"mac": "38:a6:ce:a6:e8:36", "name": "Top Box", "hostname": "wazuh"}
+        )
+        self.assertEqual(integration.alias, "Top Box")
+        self.assertEqual(integration.hostname, "wazuh")
+        self.assertEqual(integration.display_name, "Top Box")
+
+    def test_display_name_falls_back_to_mac(self):
+        client = collect.client_from_legacy({"mac": "AA:BB:CC:DD:EE:FF"}, {})
+        self.assertEqual(client.display_name, "aa:bb:cc:dd:ee:ff")
+
     def test_gateway_prefers_lan_management_address(self):
         # UDM consoles report the WAN address in `ip` and the management
         # address in `lan_ip`; the diagram should show the LAN address.

@@ -755,7 +755,8 @@ def client_from_legacy(raw: dict, net_by_id: dict[str, Network]) -> Client:
     vlan = as_int(raw.get("vlan"), 0) or (network.vlan if network else None)
     return Client(
         mac=str(raw.get("mac") or "").lower(),
-        hostname=str(raw.get("hostname") or raw.get("name") or ""),
+        hostname=str(raw.get("hostname") or ""),
+        alias=str(raw.get("name") or ""),
         ip=str(raw.get("ip") or ""),
         wired=as_bool(raw.get("is_wired")),
         switch_mac=str(raw.get("sw_mac") or "").lower(),
@@ -920,7 +921,8 @@ def _integration_client_online(raw: dict) -> bool:
 def client_from_integration(raw: dict) -> Client:
     return Client(
         mac=str(raw.get("mac") or raw.get("macAddress") or "").lower(),
-        hostname=str(raw.get("name") or raw.get("hostname") or ""),
+        hostname=str(raw.get("hostname") or ""),
+        alias=str(raw.get("name") or ""),
         ip=str(raw.get("ipAddress") or raw.get("ip") or ""),
         wired=str(raw.get("type") or "").upper() == "WIRED" or as_bool(raw.get("isWired")),
         switch_mac=str(raw.get("switchMac") or raw.get("sw_mac") or "").lower(),

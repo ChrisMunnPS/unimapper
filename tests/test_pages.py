@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app import drawio, pages, redact
+from app import drawio, pages, preview, redact
 from app.controllers.demo import AP1, demo_snapshot
 from app.graph import Filters, build_graph, group_tags
 from app.layout import layout_graph
@@ -188,6 +188,107 @@ class ExtraPageTests(unittest.TestCase):
         xml = drawio.emit_drawio_pages(built)
         for secret in ("10.0.0.", "10.0.20.", "203.0.113.42", "74:ac:b9", "00:11:22"):
             self.assertNotIn(secret, xml)
+
+    def test_pages_prefer_alias_to_stale_hostname(self):
+        snapshot = demo_snapshot()
+        client = next(c for c in snapshot.clients if c.vlan == 20 and c.hostname)
+        stale = client.hostname
+        client.alias = "Lobby Sensor"
+        built = page_map(pages.build_pages(snapshot, Filters(clients="all")))
+        vlan_labels = {
+            node.label for node in built["VLAN 20"].nodes if node.kind == "inventory"
+        }
+        self.assertIn("Lobby Sensor", vlan_labels)
+        self.assertNotIn(stale, vlan_labels)
+        client_labels = {
+            node.label for node in built["Clients"].nodes if node.kind == "inventory"
+        }
+        self.assertIn("Lobby Sensor", client_labels)
+        self.assertNotIn(stale, client_labels)
+
+    def test_locations_nest_devices_in_racks_in_buildings(self):
+        locations = page_map(demo_pages()[1])["Locations"]
+        by_id = {node.id: node for node in locations.nodes}
+        building = next(node for node in locations.nodes if node.kind == "building")
+        racks = [node for node in locations.nodes if node.kind == "rack"]
+        self.assertEqual(len(racks), 3)
+
+        order = {node.id: index for index, node in enumerate(locations.nodes)}
+        self.assertEqual(racks[0].parent, building.id)
+        self.assertLess(order[building.id], order[racks[0].id])
+        for rack in racks:
+            self.assertEqual(rack.parent, building.id)
+            self.assertGreaterEqual(rack.x, building.x)
+            self.assertGreaterEqual(rack.y, building.y)
+            self.assertLessEqual(rack.right, building.right + 0.01)
+            self.assertLessEqual(rack.bottom, building.bottom + 0.01)
+
+        cards = [node for node in locations.nodes if node.id.startswith("n:dev:")]
+        self.assertEqual(len(cards), 9)
+        rack_ids = {rack.id for rack in racks}
+        for card in cards:
+            self.assertIn(card.parent, rack_ids)
+            self.assertLess(order[card.parent], order[card.id])
+            rack = by_id[card.parent]
+            self.assertGreaterEqual(card.x, rack.x)
+            self.assertGreaterEqual(card.y, rack.y)
+            self.assertLessEqual(card.right, rack.right + 0.01)
+            self.assertLessEqual(card.bottom, rack.bottom + 0.01)
+
+        # Containers paint first in the SVG preview so cards stay on top.
+        svg = preview.emit_svg(locations)
+        self.assertIn("Building · Main", svg)
+        self.assertIn("Rack · Core", svg)
+        self.assertLess(svg.index("Building · Main"), svg.index("Rack · Core"))
+
+    def test_location_containers_use_parent_relative_drawio_geometry(self):
+        locations = page_map(demo_pages()[1])["Locations"]
+        root = ET.fromstring(drawio.emit_drawio(locations, "Locations"))
+        objects = {}
+        for obj in root.iter("UserObject"):
+            cell = obj.find("mxCell")
+            if cell is not None:
+                objects[obj.get("id")] = (cell, cell.find("mxGeometry"))
+
+        building = next(node for node in locations.nodes if node.kind == "building")
+        racks = [node for node in locations.nodes if node.kind == "rack"]
+        building_cell, building_geo = objects[building.id]
+        self.assertIn("container=1", building_cell.get("style"))
+        self.assertEqual(building_cell.get("parent"), "1")
+        for rack in racks:
+            cell, geo = objects[rack.id]
+            self.assertEqual(cell.get("parent"), building.id)
+            self.assertIn("container=1", cell.get("style"))
+            self.assertAlmostEqual(
+                float(geo.get("x")), rack.x - building.x, delta=0.02
+            )
+            self.assertAlmostEqual(
+                float(geo.get("y")), rack.y - building.y, delta=0.02
+            )
+            self.assertGreaterEqual(float(geo.get("x")), 0)
+            self.assertGreaterEqual(float(geo.get("y")), 0)
+            self.assertLessEqual(
+                float(geo.get("x")) + float(geo.get("width")),
+                float(building_geo.get("width")) + 0.05,
+            )
+            self.assertLessEqual(
+                float(geo.get("y")) + float(geo.get("height")),
+                float(building_geo.get("height")) + 0.05,
+            )
+
+        rack_ids = {rack.id for rack in racks}
+        for node in locations.nodes:
+            if not node.id.startswith("n:dev:"):
+                continue
+            cell, geo = objects[node.id]
+            self.assertIn(cell.get("parent"), rack_ids)
+            a_rack = next(rack for rack in racks if rack.id == cell.get("parent"))
+            self.assertAlmostEqual(
+                float(geo.get("x")), node.x - a_rack.x, delta=0.02
+            )
+            self.assertAlmostEqual(
+                float(geo.get("y")), node.y - a_rack.y, delta=0.02
+            )
 
     def test_overflow_clients_collapse_into_attachment_cards(self):
         snapshot = demo_snapshot()

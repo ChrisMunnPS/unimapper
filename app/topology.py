@@ -69,7 +69,7 @@ def filter_options(
                     "lag": port.lag,
                     "clients": len(members),
                     "samples": [
-                        member.hostname or member.ip or member.mac for member in members[:3]
+                        member.display_name or member.ip or member.mac for member in members[:3]
                     ],
                 }
             )

@@ -10,7 +10,7 @@ The app ships with a demo site, so it runs before you connect anything. It has a
 
 [![CI](https://github.com/ChrisMunnPS/unimapper/actions/workflows/ci.yml/badge.svg)](https://github.com/ChrisMunnPS/unimapper/actions/workflows/ci.yml)
 ![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
-![version](https://img.shields.io/badge/version-0.14.0-16a34a)
+![version](https://img.shields.io/badge/version-0.15.0-16a34a)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 
 ## Quick start (demo)
@@ -151,6 +151,10 @@ login per controller; API-key controllers skip that dialog.
 | `ICONS_DIR` | `DATA_DIR/icons` | optional folder of device artwork (see below) |
 | `ICON_MAX_KB` | `2048` | largest icon file that will be embedded |
 | `SNAPSHOT_TTL` | `45` | seconds to cache controller inventory |
+| `CLIENT_PING_ENABLED` | `false` | optional keepalive pings to offline wired clients |
+| `CLIENT_PING_INTERVAL` | `300` | seconds between keepalive cycles |
+| `CLIENT_PING_TIMEOUT` | `2` | seconds per echo request |
+| `CLIENT_PING_LIMIT` | `200` | maximum clients pinged per cycle |
 | `SECRET_KEY` | — | optional high-entropy secret for the session store |
 
 ## Using it
@@ -164,8 +168,8 @@ login per controller; API-key controllers skip that dialog.
 - **Devices & ports** — untick a device to hide it and its downstream subtree. For a busy switch port (a VM host, for example), set its clients to **Show**, **Collapse** (one summary card with a client count) or **Hide**. This keeps a rack of LXC containers from dominating the canvas. The picker also labels trunk, LAG, STP-blocked and disabled ports so you can spot the busy or unexpected ones before filtering.
 - **Focus** — keeps the path from the gateway to a device/client plus everything below it. Great for tracing one run.
 - **Legend** — the diagram carries a theme-aware key for link media, wireless/LLDP dashes, switch port states and port roles (trunk, access VLAN, LAG, STP blocked, disabled). Turn it off when you want a bare drawing.
-- **Redact** — masks IPv4 addresses, MAC addresses and client hostnames across the diagram itself, the on-screen report, SVG/PNG previews, downloads and the handover pack. Placeholders are stable in the view, so ports and links remain readable. Use it before screen-sharing, screenshots or sending a diagram to someone outside the operations team. The header shows a **Redacted view** badge while it is on.
-- **Pages** — the `.drawio` file contains the **Topology** page plus **VLANs**, per-VLAN, **Wi-Fi**, **Locations** and **Clients** pages when the controller exposes that data. The VLAN overview maps each VLAN to the switches that carry it (access vs trunk ports); each of the busiest VLANs also gets its own page with its devices, SSIDs and clients (up to 24 clients listed, then a summary that points at the Clients page). Wi-Fi pages map SSIDs to the APs serving them, Locations groups devices by your building/rack tags, and the Clients page is a complete inventory grid that ignores the max-clients limit.
+- **Redact** — masks IPv4 addresses, MAC addresses and client aliases/hostnames across the diagram itself, the on-screen report, SVG/PNG previews, downloads and the handover pack. Placeholders are stable in the view, so ports and links remain readable. Use it before screen-sharing, screenshots or sending a diagram to someone outside the operations team. The header shows a **Redacted view** badge while it is on.
+- **Pages** — the `.drawio` file contains the **Topology** page plus **VLANs**, per-VLAN, **Wi-Fi**, **Locations** and **Clients** pages when the controller exposes that data. The VLAN overview maps each VLAN to the switches that carry it (access vs trunk ports); each of the busiest VLANs also gets its own page with its devices, SSIDs and clients (up to 24 clients listed, then a summary that points at the Clients page). Wi-Fi pages map SSIDs to the APs serving them, Locations nests device cards in racks inside buildings, and the Clients page is a complete inventory grid that ignores the max-clients limit.
 - **Layout** — a deterministic layered layout ranks the topology from the gateway down, orders each layer with barycentre sweeps and adjacent swaps to keep related branches together and minimise crossings, then centres parents over their children. Wide client fan-outs wrap into extra rows rather than stretching the sheet sideways. Redundant links are drawn and also pull their branches into place, so a dual-homed device no longer lands on the far side of the diagram. The same filters always produce the same geometry.
 - **Theme** — the sun/moon button switches light/dark; the first visit follows the OS preference and the choice is stored in `localStorage`.
 - **Live** — off by default; choose 30 seconds, 1 minute or 5 minutes to refresh for a NOC display. The header shows the last update and the next refresh, pauses while the tab is hidden, and calls out devices that appeared, went offline, came back or disappeared since the previous tick. The choice is remembered per browser.
@@ -216,7 +220,7 @@ Saved versions keep the **edited draw.io XML** plus the filters and the topology
 
 - Anyone with the link can view the diagram and (optionally) the report **without an account**; no other UniMapper data is exposed.
 - Links expire after 1, 7, 30 or 90 days and can be revoked immediately from **Shared links**. Revoked or expired links return `410`.
-- **Hide IPs, MACs and client names** is on by default. The redacted copy replaces IPv4 addresses, MAC addresses and client hostnames with stable placeholders while keeping device names, models, uplinks, ports and VLANs readable. Turn it off only for recipients who are allowed to see the full inventory.
+- **Hide IPs, MACs and client names** is on by default. The redacted copy replaces IPv4 addresses, MAC addresses and client aliases/hostnames with stable placeholders while keeping device names, models, uplinks, ports and VLANs readable. Turn it off only for recipients who are allowed to see the full inventory.
 - The public page offers **Download .drawio**, the branded report HTML and Markdown.
 - Tokens are signed with the store key; only a hash of the token signature is checked server-side and the database holds no plaintext bearer secret.
 
@@ -245,7 +249,7 @@ Reports use `REPORT_COMPANY`, `REPORT_PREPARED_BY` and `REPORT_LOGO` when set; a
 - **Wi-Fi SSIDs** — state, security mode, band, network/VLAN, guest and hidden flags, MAC filtering and clients per SSID.
 - **Firewall rules** — enabled/disabled state, action, scope, protocol, source, destination, ports and description. Zone-based policies are included where the controller exposes them.
 - **Device inventory** — model, IP, MAC, online state, firmware (including available updates), uptime, CPU/RAM load, temperature, uplink, port usage, PoE draw against budget, port errors/drops and tags.
-- **Client inventory** — hostname, IP, MAC, wired/Wi-Fi, the switch port or AP it uses, network, VLAN, SSID and signal.
+- **Client inventory** — display name (alias first, then hostname), IP, MAC, wired/Wi-Fi, the switch port or AP it uses, network, VLAN, SSID and signal.
 - **Support checks** — the full findings table: offline devices, firmware updates, high temperatures, nearly full PoE budgets, open or WEP Wi-Fi, incomplete DHCP ranges and disabled firewall rules.
 
 **Print / PDF** uses your browser's print dialog with a dedicated cover page, print-specific chart sizing, repeating table headers and page-break rules. **Download HTML** produces a standalone, self-contained page, and **Download Markdown** gives you a diffable text version for tickets or wikis. All three routes require a signed-in session.
@@ -260,7 +264,7 @@ Legacy controllers are asked for `wlanconf`, `firewallrule`, `firewallgroup`, `f
 - **Port-accurate switch panels**: one tick per port, coloured green (up), amber (PoE), purple (SFP/fiber), grey (down). Edges anchor to the actual port position.
 - **Switching detail on the ports**: trunks carry a blue cap, access ports show a VLAN colour band, LAG members carry a teal band, STP-blocked ports get a red outline and disabled ports are dashed/greyed. Uplink edges inside a LAG are thicker and teal; an STP-blocked uplink is dashed red.
 - Uplink labels with port, speed, PoE and LAG name; dashed blue for wireless mesh, dotted grey for LLDP.
-- Clients as small cards attached to their switch port or AP. If two clients share a hostname (a VM and a physical box, or a stale controller record), each label gets a short IP or MAC suffix and a warning explains that they are separate MAC addresses.
+- Clients as small cards attached to their switch port or AP. The client's **UniFi alias** (the `name` shown in the UniFi client list) wins over the DHCP hostname; the hostname is used only when no alias is set. This keeps labels meaningful when the controller reuses an address and shows a stale DHCP hostname. If two separate MAC addresses still share a display name (a VM and a physical box, or a stale controller record), each label gets a short IP or MAC suffix and a warning explains that they are separate MAC addresses and that a controller can hold a stale DHCP hostname for a reused address.
 - **Aggregation instead of dropping clients**: once the max-clients limit is reached, the remaining clients collapse into one card per switch port (or per AP), labelled with the count and VLANs. The Clients page still lists every client individually.
 - A theme-aware legend for link media, wireless/LLDP dashes, port states and port roles (optional).
 - Device tooltips with model, firmware, MAC, load, temperature, PoE draw, update state, tags, port-role counts and online state.
@@ -268,9 +272,22 @@ Legacy controllers are asked for `wlanconf`, `firewallrule`, `firewallgroup`, `f
 
 ### Building and rack tags
 
-UniFi does not expose floor or rack fields, so UniMapper uses UniFi device tags and a small, explicit convention: tag a device `building:HQ` (or `bldg:HQ`) and/or `rack:R12`. The generated **Locations** page groups those devices under the matching building and rack cards, and a device can appear under both. Prefixes are case-insensitive and `/` works as well as `:`. Every other tag is left alone. The page is omitted when no visible device carries a location tag, so sites that do not use the convention see no extra clutter.
+UniFi does not expose floor or rack fields, so UniMapper uses UniFi device tags and a small, explicit convention: tag a device `building:HQ` (or `bldg:HQ`) and/or `rack:R12`. The generated **Locations** page nests real draw.io containers: a **Building** box holds its **Rack** boxes, each rack holds its device cards, and devices with no rack tag sit directly inside their building. A rack without a building tag becomes a standalone container. The exported containers use parent-relative geometry, so moving a building or rack in draw.io moves its contents with it, and the SVG preview paints the same nesting. The page is omitted when no visible device carries a location tag, so sites that do not use the convention see no extra clutter.
 
 All shapes are native draw.io primitives, so files stay editable. Device artwork is optional and embedded into the file as data URIs (see below), so an exported `.drawio` remains self-contained. Wide client/device branches wrap into rows (1800 px by default), so a 40-client site stays a readable block instead of an 8,000 px strip.
+
+### Client keepalive pings (optional)
+
+Proxmox LXC containers that are running but idle can slip out of the UniFi client list. If you want UniMapper to gently remind the controller they are alive, enable the optional keepalive worker:
+
+```env
+CLIENT_PING_ENABLED=true
+CLIENT_PING_INTERVAL=300   # seconds between cycles
+CLIENT_PING_TIMEOUT=2      # seconds per echo request
+CLIENT_PING_LIMIT=200      # maximum clients per cycle
+```
+
+It is **off by default**. Each cycle reads the controller (read-only) and sends a single ICMP echo request to each wired IPv4 client the controller currently marks offline; online clients, Wi-Fi clients, loopback, link-local and non-IPv4 addresses are skipped, and duplicate IPs are pinged once. Ping results are logged and summarised in `/api/status` under `keepalive`; nothing is written back to the controller. The app uses the OS `ping` tool, which the Docker image installs (`iputils-ping`).
 
 ## Device artwork (icon pack)
 
@@ -305,6 +322,7 @@ UniMapper is designed as a **local-first** tool. It can read network inventory a
 
 - Binds to `127.0.0.1` by default; Docker ports are loopback-only.
 - The embedded editor is **off** by default; the safe path is a local `.drawio` download or the server-rendered SVG. Enabling `https://embed.diagrams.net` sends topology to a third party.
+- The client keepalive worker is **off** by default. When enabled it only pings wired clients the controller reports offline and never writes to the controller; ping commands use addresses already in the snapshot, not operator input.
 - TLS verification is on by default. `ALLOW_INSECURE_TLS=true` is an explicit opt-in for self-signed UniFi console certificates.
 - Credentials live in environment variables or `.env` (ignored by git and Docker build context); they are never written to the repository.
 - Controller sessions are encrypted at rest with Fernet in SQLite. Use a high-entropy `SECRET_KEY` or protect `DATA_DIR/secret.key`.

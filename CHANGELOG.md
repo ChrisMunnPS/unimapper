@@ -4,6 +4,39 @@ All notable changes to UniMapper are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.0] - 2026-12-17
+
+### Added
+
+- **Alias-first client labels.** A client's UniFi alias (the `name` shown in
+  the UniFi client list) now wins over its DHCP hostname in the topology,
+  VLAN/Wi-Fi/Locations/Client pages, reports and handover packs. The hostname
+  is used only when no alias is set. This keeps labels useful when a
+  controller keeps a stale DHCP hostname for a reused address.
+- **Nested Locations containers.** The Locations page now emits real draw.io
+  containers: buildings hold racks, racks hold device cards, and devices
+  without a rack sit directly in their building. Racks without a building tag
+  stand alone. Containers use parent-relative geometry, so moving a building
+  or rack moves its contents, and the SVG preview paints the same nesting.
+- **Optional client keepalive worker.** Off by default
+  (`CLIENT_PING_ENABLED=false`). When enabled, it reads the controller and
+  sends one echo request per cycle to wired IPv4 clients the controller marks
+  offline (useful for idle Proxmox LXC containers), with interval, timeout and
+  per-cycle limit settings. Nothing is written back to the controller. The
+  Docker image installs `iputils-ping` and Compose passes the settings.
+- `SNAPSHOT_TTL` is now passed through Docker Compose.
+
+### Fixed
+
+- draw.io edge labels now carry a perpendicular label offset, so Wi-Fi dBm,
+  speed and other edge labels no longer sit on top of link lines in the
+  exported/embedded diagram, matching the SVG preview's background plate.
+- Redaction now covers client aliases as well as addresses, MACs and client
+  hostnames in reports, exports, shares and handover packs.
+- The duplicate-display-name warning is community-generic and explains that
+  duplicates are separate MAC addresses (which may be real devices) and that
+  the controller can also hold a stale DHCP hostname for a reused address.
+
 ## [0.14.0] - 2026-12-16
 
 ### Added

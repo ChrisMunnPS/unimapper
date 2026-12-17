@@ -36,7 +36,7 @@ def snapshot_facts(snapshot: Snapshot) -> dict[str, Any]:
     for client in snapshot.clients:
         mac = (client.mac or "").lower()
         clients[mac] = {
-            "hostname": client.hostname or client.ip or "Client",
+            "hostname": client.display_name or client.ip or "Client",
             "wired": bool(client.wired),
             "online": bool(client.online),
             "vlan": client.vlan,

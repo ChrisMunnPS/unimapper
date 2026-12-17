@@ -916,12 +916,12 @@ def build_report(snapshot: Snapshot, branding: dict[str, Any] | None = None) -> 
     client_rows = []
     for client in sorted(
         snapshot.clients,
-        key=lambda item: (not item.wired, (item.hostname or item.ip or item.mac).lower()),
+        key=lambda item: (not item.wired, (item.display_name or item.ip or item.mac).lower()),
     ):
         network = _network_for(client, net_by_id, net_by_vlan)
         client_rows.append(
             [
-                client.hostname or client.mac,
+                client.display_name or client.mac,
                 _text(client.ip),
                 _text(client.mac.upper()),
                 "Wired" if client.wired else "Wi-Fi",

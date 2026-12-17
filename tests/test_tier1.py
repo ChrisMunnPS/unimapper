@@ -160,8 +160,13 @@ class RedactionTests(unittest.TestCase):
         self.assertEqual(len(original_macs), len(redacted_macs))
 
     def test_sensitive_values_are_absent_from_every_output(self):
+        # Aliases are as identifying as hostnames and must be redacted too.
+        for index, client in enumerate(self.snapshot.clients):
+            if client.hostname and client.ip:
+                client.alias = f"Alias {index:02d}"
+        self.redacted = redact.redact_snapshot(self.snapshot)
         values = redact.sensitive_values(self.snapshot)
-        self.assertTrue(values)
+        self.assertTrue(any(value.startswith("Alias ") for value in values))
         outputs = [
             json.dumps(facts.snapshot_facts(self.redacted)),
             report.to_html(report.build_report(self.redacted)),

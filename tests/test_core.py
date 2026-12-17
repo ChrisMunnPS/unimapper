@@ -108,6 +108,34 @@ class GraphTests(unittest.TestCase):
             graph.warnings,
         )
 
+    def test_alias_wins_over_a_stale_hostname(self):
+        snapshot = demo_snapshot()
+        first = next(c for c in snapshot.clients if c.hostname and c.ip and c.wired)
+        second = copy.deepcopy(first)
+        second.mac = "aa:bb:cc:dd:ee:ff"
+        second.ip = "10.0.0.250"
+        # Both report the same stale DHCP hostname, but each has its own alias.
+        first.hostname = second.hostname = "wazuh"
+        first.alias = "Sky Q Top Box"
+        second.alias = "configarr"
+        snapshot.clients.append(second)
+
+        graph = build_graph(snapshot, Filters(clients="all"))
+        labels = {node.label for node in graph.nodes}
+        self.assertIn("Sky Q Top Box", labels)
+        self.assertIn("configarr", labels)
+        self.assertNotIn("wazuh", labels)
+        self.assertFalse(any("hostname" in warning for warning in graph.warnings))
+
+    def test_alias_only_client_uses_alias(self):
+        snapshot = demo_snapshot()
+        client = next(c for c in snapshot.clients if c.hostname and c.ip)
+        client.alias = "Studio NAS"
+        graph = build_graph(snapshot, Filters(clients="all"))
+        labels = {node.label for node in graph.nodes}
+        self.assertIn("Studio NAS", labels)
+        self.assertNotIn(client.hostname, labels)
+
     def test_device_tooltips_include_health(self):
         graph = build(clients="none")
         node = next(item for item in graph.nodes if item.label == "SW-Core")
@@ -299,6 +327,26 @@ class DrawioTests(unittest.TestCase):
         }
         self.assertIn("10.0.0.2 · Port 1", labels[nodes["SW-Core"].id])
         self.assertIn("10.0.20.21 · Port 2", labels[nodes["cam-front"].id])
+
+    def test_edge_labels_have_a_clearance_offset(self):
+        # The white label plate is only useful if the label is moved off the
+        # link line. draw.io applies mxPoint[@as=offset] perpendicular to the
+        # edge geometry, so every labelled edge must carry a non-zero offset.
+        graph = build()
+        root = ET.fromstring(emit_drawio(graph))
+        labelled = 0
+        for cell in root.iter("mxCell"):
+            if cell.get("edge") != "1" or not cell.get("value"):
+                continue
+            labelled += 1
+            self.assertIn("labelBackgroundColor=#ffffff", cell.get("style") or "")
+            point = cell.find("mxGeometry/mxPoint[@as='offset']")
+            self.assertIsNotNone(point, cell.get("id"))
+            self.assertTrue(
+                abs(float(point.get("x"))) > 0 or abs(float(point.get("y"))) > 0,
+                cell.get("id"),
+            )
+        self.assertGreater(labelled, 0)
 
 
 class CollectTests(unittest.TestCase):

@@ -4,6 +4,23 @@ All notable changes to UniMapper are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.1] - 2026-12-17
+
+### Fixed
+
+- **Report refresh links.** Refreshing the site report now puts `refresh=1`
+  on the Download HTML and Download Markdown links too, so downloading after
+  a refresh no longer falls back to the cached snapshot.
+- **Focus matches aliases and hostnames.** A client labelled by its UniFi
+  alias can still be focused by either its alias or the DHCP hostname the
+  controller reports.
+
+### Added
+
+- FastAPI endpoint smoke tests covering status and keepalive state, the
+  multi-page diagram with nested Locations containers, redacted diagram and
+  report downloads, and report refresh parameters.
+
 ## [0.15.0] - 2026-12-17
 
 ### Added

@@ -10,7 +10,7 @@ The app ships with a demo site, so it runs before you connect anything. It has a
 
 [![CI](https://github.com/ChrisMunnPS/unimapper/actions/workflows/ci.yml/badge.svg)](https://github.com/ChrisMunnPS/unimapper/actions/workflows/ci.yml)
 ![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
-![version](https://img.shields.io/badge/version-0.15.0-16a34a)
+![version](https://img.shields.io/badge/version-0.15.1-16a34a)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 
 ## Quick start (demo)
@@ -166,7 +166,7 @@ login per controller; API-key controllers skip that dialog.
 - **Hide offline** — removes offline devices/clients.
 - **LLDP neighbours** — dashed unmanaged nodes for non-UniFi gear.
 - **Devices & ports** — untick a device to hide it and its downstream subtree. For a busy switch port (a VM host, for example), set its clients to **Show**, **Collapse** (one summary card with a client count) or **Hide**. This keeps a rack of LXC containers from dominating the canvas. The picker also labels trunk, LAG, STP-blocked and disabled ports so you can spot the busy or unexpected ones before filtering.
-- **Focus** — keeps the path from the gateway to a device/client plus everything below it. Great for tracing one run.
+- **Focus** — keeps the path from the gateway to a device/client plus everything below it. Great for tracing one run, and it matches a client's alias or DHCP hostname as well as the displayed label and MAC.
 - **Legend** — the diagram carries a theme-aware key for link media, wireless/LLDP dashes, switch port states and port roles (trunk, access VLAN, LAG, STP blocked, disabled). Turn it off when you want a bare drawing.
 - **Redact** — masks IPv4 addresses, MAC addresses and client aliases/hostnames across the diagram itself, the on-screen report, SVG/PNG previews, downloads and the handover pack. Placeholders are stable in the view, so ports and links remain readable. Use it before screen-sharing, screenshots or sending a diagram to someone outside the operations team. The header shows a **Redacted view** badge while it is on.
 - **Pages** — the `.drawio` file contains the **Topology** page plus **VLANs**, per-VLAN, **Wi-Fi**, **Locations** and **Clients** pages when the controller exposes that data. The VLAN overview maps each VLAN to the switches that carry it (access vs trunk ports); each of the busiest VLANs also gets its own page with its devices, SSIDs and clients (up to 24 clients listed, then a summary that points at the Clients page). Wi-Fi pages map SSIDs to the APs serving them, Locations nests device cards in racks inside buildings, and the Clients page is a complete inventory grid that ignores the max-clients limit.

@@ -1275,9 +1275,9 @@
     document.body.classList.add("report-open");
     try {
       const params = scopeParams();
+      if (force) params.set("refresh", "1");
       $("reportHtml").href = `/api/report.html?${params.toString()}`;
       $("reportMd").href = `/api/report.md?${params.toString()}`;
-      if (force) params.set("refresh", "1");
       const response = await api(`/api/report?${params.toString()}`);
       if (!response.ok) throw new Error(await errorDetail(response, "Could not build the report."));
       renderReport(await response.json());

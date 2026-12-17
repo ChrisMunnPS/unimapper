@@ -71,6 +71,21 @@ class GraphTests(unittest.TestCase):
         self.assertNotIn("AP-Guest", labels)
         self.assertNotIn("cam-front", labels)
 
+    def test_focus_matches_alias_and_dhcp_hostname(self):
+        snapshot = demo_snapshot()
+        client = next(c for c in snapshot.clients if c.hostname and c.wired)
+        client.alias = "Studio Mac Alias"
+
+        by_alias = build_graph(snapshot, Filters(clients="all", focus="Studio Mac Alias"))
+        self.assertIn("Studio Mac Alias", {node.label for node in by_alias.nodes})
+        self.assertFalse(any("did not match" in warning for warning in by_alias.warnings))
+
+        by_hostname = build_graph(snapshot, Filters(clients="all", focus=client.hostname))
+        self.assertIn("Studio Mac Alias", {node.label for node in by_hostname.nodes})
+        self.assertFalse(
+            any("did not match" in warning for warning in by_hostname.warnings)
+        )
+
     def test_labels_none_removes_edge_labels(self):
         graph = build(labels="none")
         self.assertTrue(all(e.label == "" for e in graph.edges))

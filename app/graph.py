@@ -579,6 +579,12 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
                 "essid": essids[0] if len(essids) == 1 else "",
                 "online": any(member.online for member in members),
                 "names": [member.display_name or member.ip or member.mac for member in members[:6]],
+                "search_names": [
+                    name
+                    for member in members
+                    for name in (member.alias, member.hostname)
+                    if name
+                ],
             },
         )
         edges.append(
@@ -631,6 +637,9 @@ def build_graph(snapshot: Snapshot, filters: Filters | None = None) -> Graph:
                 "signal": client.signal,
                 "vlan": client.vlan,
                 "online": client.online,
+                "search_names": [
+                    name for name in (client.alias, client.hostname) if name
+                ],
             },
         )
         edges.append(
@@ -759,6 +768,13 @@ def _apply_focus(graph: Graph, focus: str, warnings: list[str]) -> Graph:
     if target is None:
         for node in graph.nodes:
             if needle in (node.label or "").lower() or needle in (node.sublabel or "").lower():
+                target = node
+                break
+    if target is None:
+        # A client labelled by its UniFi alias can still be found by the DHCP
+        # hostname the operator may remember from the controller.
+        for node in graph.nodes:
+            if any(needle in str(name).lower() for name in node.meta.get("search_names") or []):
                 target = node
                 break
     if target is None:

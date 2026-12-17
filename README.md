@@ -7,7 +7,7 @@
 ![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
 ![python](https://img.shields.io/badge/python-3.12%2B-3776ab?logo=python&logoColor=white)
 ![docker](https://img.shields.io/badge/docker-compose-2496ed?logo=docker&logoColor=white)
-![license](https://img.shields.io/badge/license-Apache--2.0-blue)
+![license](https://img.shields.io/badge/license-personal%20%2F%20non--commercial-orange)
 
 ## 💡 Executive summary
 
@@ -402,9 +402,12 @@ UniMapper follows [Semantic Versioning](https://semver.org/) and [Keep a Changel
 
 ## ⚖️ License
 
-UniMapper is released under the [Apache License 2.0](LICENSE), with attribution in [NOTICE](NOTICE).
+UniMapper is **source-available**, not open source. The full terms are in [LICENSE](LICENSE).
 
-You may use, modify and redistribute it, including commercially, provided you keep the license and attribution notices. The license includes an express patent grant and does not grant rights to the project name or any vendor trademarks.
+- **Free for individuals:** you may use, copy and modify the software for personal, non-commercial purposes.
+- **Commercial use requires permission:** resale, commercial use, sublicensing, paid hosting, or distribution as part of a commercial product is prohibited without prior written permission from the copyright holder.
+- The software is provided **"AS IS"**, without warranty of any kind.
+- The copyright notice is shown in [NOTICE](NOTICE). No rights to the project name or any vendor trademarks are granted.
 
 ## 🗂️ Project layout
 

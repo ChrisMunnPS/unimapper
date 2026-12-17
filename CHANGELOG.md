@@ -4,6 +4,15 @@ All notable changes to UniMapper are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Replaced the Apache-2.0 license with a source-available license that is
+  free for personal, non-commercial use; commercial use, resale, sublicensing,
+  paid hosting and distribution as part of a commercial product require prior
+  written permission from the copyright holder (see `LICENSE`).
+
 ## [0.16.0] - 2026-12-17
 
 ### Added

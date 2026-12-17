@@ -1,19 +1,71 @@
 # UniMapper
 
-**UniFi topology diagrams for draw.io** - automatic, local-first, natively editable.
-
-UniMapper is not a general-purpose mapper: it reads a Ubiquiti UniFi Network controller and writes a [draw.io](https://www.drawio.com/) file.
-
-UniMapper pulls devices, uplinks, port tables, PoE state, LLDP neighbours and clients, lays the topology out automatically, and emits a native `.drawio` file. It can also embed the draw.io editor in the page - either **app.diagrams.net** or a **self-hosted** `jgraph/drawio` instance.
-
-The app ships with a demo site, so it runs before you connect anything. It has a light/dark UI that follows the operating system until you choose a theme, then remembers your choice.
+**UniFi topology diagrams for draw.io** — automatic, local-first, natively editable.
 
 [![CI](https://github.com/ChrisMunnPS/unimapper/actions/workflows/ci.yml/badge.svg)](https://github.com/ChrisMunnPS/unimapper/actions/workflows/ci.yml)
-![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
 ![version](https://img.shields.io/badge/version-0.16.0-16a34a)
+![pipeline](https://img.shields.io/badge/pipeline-UniFi%20API%20%E2%86%92%20graph%20%E2%86%92%20draw.io-0b5fff)
+![python](https://img.shields.io/badge/python-3.12%2B-3776ab?logo=python&logoColor=white)
+![docker](https://img.shields.io/badge/docker-compose-2496ed?logo=docker&logoColor=white)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue)
 
-## Quick start (demo)
+## 💡 Executive summary
+
+UniMapper turns a Ubiquiti UniFi Network controller into an **editable draw.io diagram of the whole site**. It is not a general-purpose network mapper: it reads one UniFi controller, works out how everything connects, and writes the result as a native `.drawio` file you can open, edit and share.
+
+- **Zero drawing by hand.** Devices, uplinks, switch port tables, PoE state, LLDP neighbours and clients are collected from the controller and laid out automatically.
+- **More than a picture.** The diagram knows which switch port a device uses, shows port-level VLAN/trunk/LAG/STP detail, and adds VLAN, Wi-Fi, Locations and Clients pages to the same file.
+- **Built to hand over.** Generate a branded site report, a printable PDF, an inventory CSV handover pack, saved diagram versions with "what changed" diffs, or expiring read-only share links with address redaction.
+- **Safe to try first.** It runs in demo mode with no controller at all, and the sign-in dialog offers a one-click **Open guest demo** (`guest` / `guest`) read-only tour of the sample site.
+- **Local-first by default.** The app binds to loopback, embeds no vendor artwork, keeps credentials and controller sessions encrypted at rest, and sends nothing to a third party unless you explicitly enable a remote draw.io editor.
+
+## 🖼️ Example screenshots
+
+All examples use the built-in demo dataset (shown here in the dark theme with the local draw.io editor). Each image below notes what the screen is demonstrating.
+
+### 🗺️ Topology workspace
+
+![UniMapper topology workspace](docs/screenshots/topology.png)
+
+The main workspace for the demo site: the internet gateway, UDM Pro, core/office switches, access points, PoE switch and clients are arranged as a clean layered topology in the embedded editor. The left sidebar shows live **WAN health** and a **Summary**; filters control clients, edge labels, ports on cards, VLAN, offline hiding, LLDP, legend, redaction and focus. Device cards carry their model, IP and uplink port, switch panels show per-port state, and tabs below the canvas switch between **Topology**, **VLANs**, per-VLAN pages, **Wi-Fi**, **Locations** and **Clients**. Notice the **Guest demo** badge at the top and disabled saved/shared controls: guests are read-only.
+
+### 🧩 VLAN overview
+
+![UniMapper VLAN overview page](docs/screenshots/vlans.png)
+
+The **VLANs** page answers "which VLANs exist and where do they live?" Each VLAN card shows its id, name, subnet and client count, and links fan out to the switches, access points and other devices that carry it. Access and trunk relationships are drawn as distinct links, so you can see at a glance that, for example, IoT or Guest networks only reach specific devices rather than the whole fleet.
+
+### 🔌 Per-VLAN detail
+
+![UniMapper VLAN 1 detail page](docs/screenshots/vlan1.png)
+
+Every busy VLAN gets its own page. This **VLAN 1** drill-down contains the VLAN summary and the devices and SSIDs participating in it, with the wired clients attached to the core switch grouped under their switch ports. It is a focused view for documenting or troubleshooting one network segment without the noise of the rest of the topology.
+
+### 🏢 Nested Locations containers
+
+![UniMapper Locations page with building and rack containers](docs/screenshots/locations.png)
+
+The **Locations** page uses your UniFi device tags (`building:HQ`, `rack:Core`, and so on) to nest real draw.io containers: devices sit inside their rack, racks sit inside their building, and devices without a rack tag sit directly in the building. Containers use parent-relative geometry, so dragging a building or rack in draw.io moves everything inside it.
+
+### 📋 Branded site report
+
+![UniMapper site report](docs/screenshots/report.png)
+
+The **Site report** is a client-ready handover document built from the same snapshot as the diagram: a health score with grade, plain-language executive summary, fleet-health charts (devices, client mix, firmware, PoE budget), prioritised recommendations, WAN health, networks and VLANs, Wi-Fi SSIDs, firewall rules, device and client inventories, and the full support-checks table. Print it to PDF, download standalone HTML or Markdown, or refresh the underlying controller data directly from the report.
+
+## 🔬 Technical overview
+
+UniMapper is a Python 3.12+ FastAPI application backed by SQLite. The pipeline is deliberately split so each stage is testable without a live controller:
+
+- **Ingest** — a controller adapter normalises the UniFi legacy API (`local` mode, with optional TOTP), the local API-key path, or the official integration API fallback into a single `Snapshot`. The built-in `demo` adapter returns the sample dataset. Legacy endpoints queried include devices, ports, uplinks, LLDP, clients, networks, WLANs, firewall rules, health, and upgrade metadata; sections the firmware does not expose are omitted.
+- **Model and filters** — snapshots become a topology graph with alias-first client labels (UniFi alias, then DHCP hostname, then MAC), aggregation of overflow clients, device hide/collapse rules, VLAN filtering, focus paths and a topology fingerprint used for version drift.
+- **Layout** — a deterministic ranked, layered layout orders devices from the gateway down, reduces crossings with barycentre sweeps and adjacent swaps, centres parents over children, wraps wide layers into rows, and keeps redundant-link branches in place.
+- **Emit** — `drawio.py` writes a plain, uncompressed, multi-page `mxfile` using native shapes, parent-relative container geometry, port-accurate switch panels anchored to real port positions, and optional embedded icon data URIs. `preview.py` renders the same topology as a server-side SVG preview; the legend and panel geometry are shared between both renderers.
+- **Deliverables** — the same snapshot and filters feed the branded HTML/Markdown report, the in-memory handover zip (diagram, SVG, report, CSVs, metadata), redacted expiring share links, and saved versions with diffing. Redaction masks IPv4 addresses, MAC addresses and client aliases/hostnames while keeping device names, models, ports and VLANs readable.
+- **Runtime and security** — local accounts (`admin` / `editor` / `viewer`) with PBKDF2-SHA256 passwords, hashed session tokens in `HttpOnly` cookies, per-session CSRF tokens, server-side role enforcement, encrypted controller cookies, strict CSP/security headers, and a hard-scoped **guest demo** session. `APP_AUTH=local` is the default; the app binds to `127.0.0.1` unless configured otherwise.
+- **Operations** — Docker image on `python:3.13-slim` with `iputils-ping` for the optional keepalive worker; SQLite in `DATA_DIR` holds sessions, accounts, saved versions and shares; controller inventory is cached in memory for 45 seconds by default.
+
+## 🚀 Quick start (demo)
 
 ```powershell
 cd UniMapper
@@ -40,7 +92,7 @@ Compose maps both ports to loopback. Change the `ports:` entries if you need LAN
 
 The Python app defaults to **download + SVG preview**, so no topology leaves the host. Compose starts the bundled draw.io container and enables the embedded editor. To use the cloud editor, set `DRAWIO_URL=https://embed.diagrams.net` and `DRAWIO_EMBED=true` only if you accept that the diagram is sent to diagrams.net.
 
-## Connecting a controller
+## 🔌 Connecting a controller
 
 Copy `.env.example` to `.env` and pick an auth mode.
 
@@ -74,7 +126,7 @@ ALLOW_INSECURE_TLS=true   # only for a self-signed console certificate
 UNIFI_API_KEY=...
 ```
 
-## Multiple controllers and sites
+## 🧭 Multiple controllers and sites
 
 A single `CONTROLLER_URL` keeps working exactly as before. To watch more than
 one console, or to switch between the sites on one console, create
@@ -122,7 +174,7 @@ Changing `controllers.json` needs an app restart.
 The `local` mode still supports the interactive UniFi username/password/TOTP
 login per controller; API-key controllers skip that dialog.
 
-## Configuration
+## ⚙️ Configuration
 
 | Variable | Default | Notes |
 |---|---|---|
@@ -135,7 +187,7 @@ login per controller; API-key controllers skip that dialog.
 | `VERSION_RETENTION` | `50` | saved versions kept per controller + site + filter scope |
 | `MAX_VERSION_MB` | `8` | maximum `.drawio` upload size |
 | `REPORT_COMPANY` | — | company name on report covers, footers and handover packs |
-| `REPORT_PREPARED_BY` | — | “Prepared by” line on reports and handover packs |
+| `REPORT_PREPARED_BY` | — | "Prepared by" line on reports and handover packs |
 | `REPORT_LOGO` | — | path or URL to a logo embedded in reports (licence it yourself) |
 | `AUTH_MODE` | `demo` | `demo`, `local`, `apikey` |
 | `CONTROLLER_URL` | — | `https://host` (scheme optional) |
@@ -157,7 +209,7 @@ login per controller; API-key controllers skip that dialog.
 | `CLIENT_PING_LIMIT` | `200` | maximum clients pinged per cycle |
 | `SECRET_KEY` | — | optional high-entropy secret for the session store |
 
-## Using it
+## 🖱️ Using it
 
 - **Clients** — none, wired only, or all; capped by *Max clients*.
 - **Edge labels** — speed + PoE (ports on cards), speed only, or none.
@@ -187,14 +239,14 @@ The sidebar also shows a live **Summary** of the current diagram: device and cli
 
 With `DRAWIO_EMBED=false` (the code default) the page shows a server-rendered SVG preview instead of the editor. Turn the embed on only for a local draw.io container or a cloud editor you trust with the topology.
 
-### Embedding notes
+### 📐 Embedding notes
 
 - The iframe URL must be reachable from the **browser**, not from the app container. With compose on the same host, `http://localhost:8080` is correct; inside the app container, `drawio` is not.
 - An HTTPS UniMapper page cannot iframe an HTTP draw.io (mixed content). Put both behind the same reverse proxy, or use `https://embed.diagrams.net`.
 - Self-hosted drawio is just `docker run -p 8080:8080 jgraph/drawio`; the embed protocol (`?embed=1&proto=json`) works the same as the cloud service.
 - If you expose UniMapper beyond localhost, put authentication in front of it. It can read network configuration and holds a controller session.
 
-## Accounts and saved diagrams
+## 👤 Accounts and saved diagrams
 
 UniMapper keeps its own local accounts, separate from the UniFi controller login.
 
@@ -215,7 +267,7 @@ Saved versions keep the **edited draw.io XML** plus the filters and the topology
 
 `APP_AUTH=off` skips the app login and is only sensible on a trusted loopback. Set `APP_AUTH=local` (the default) whenever more than one person can reach the port.
 
-## Read-only share links
+## 🔗 Read-only share links
 
 **Share read-only link** snapshots the current diagram and report into a bearer link under `/share/<token>`:
 
@@ -225,7 +277,7 @@ Saved versions keep the **edited draw.io XML** plus the filters and the topology
 - The public page offers **Download .drawio**, the branded report HTML and Markdown.
 - Tokens are signed with the store key; only a hash of the token signature is checked server-side and the database holds no plaintext bearer secret.
 
-## Handover pack
+## 📦 Handover pack
 
 **Download handover pack** builds a zip in memory (nothing is written to disk) containing:
 
@@ -238,7 +290,7 @@ Saved versions keep the **edited draw.io XML** plus the filters and the topology
 
 Reports use `REPORT_COMPANY`, `REPORT_PREPARED_BY` and `REPORT_LOGO` when set; a local logo file is embedded as a data URI so the HTML stays self-contained.
 
-## Site report
+## 📋 Site report
 
 **Open site report** builds a client-ready handover document from the same snapshot as the diagram. It is available to every signed-in role, because it only exposes information those people can already see in the diagram and its tooltips. It ignores the diagram filters and always covers the whole site.
 
@@ -259,7 +311,7 @@ Set `REPORT_COMPANY`, `REPORT_PREPARED_BY` and `REPORT_LOGO` to brand the cover 
 
 Legacy controllers are asked for `wlanconf`, `firewallrule`, `firewallgroup`, `firewallzone`, `firewallpolicy`, `stat/health` and `portconf`; a firmware that does not expose one of them simply leaves that section empty. Health metrics come from `stat/device` (`system-stats`, `temperatures`, `total_max_power`, `total_used_power`, `upgradable` and `upgrade_to_firmware`) and are shown only when the model reports them. The integration API is best-effort here, so use `AUTH_MODE=local` for complete Wi-Fi, firewall and health detail.
 
-## What the diagram contains
+## 🗺️ What the diagram contains
 
 - Internet cloud → gateway(s), then switches/APs/PDUs/NVRs in uplink order.
 - **Port-accurate switch panels**: one tick per port, coloured green (up), amber (PoE), purple (SFP/fiber), grey (down). Edges anchor to the actual port position.
@@ -271,13 +323,13 @@ Legacy controllers are asked for `wlanconf`, `firewallrule`, `firewallgroup`, `f
 - Device tooltips with model, firmware, MAC, load, temperature, PoE draw, update state, tags, port-role counts and online state.
 - **Additional draw.io pages** built from the same snapshot and filters: **VLANs** (VLAN → device access/trunk counts), **Wi-Fi** (SSID → serving APs with client counts), **Locations** (building/rack → devices) and **Clients** (searchable inventory grid). Redaction applies to every page.
 
-### Building and rack tags
+### 🏷️ Building and rack tags
 
 UniFi does not expose floor or rack fields, so UniMapper uses UniFi device tags and a small, explicit convention: tag a device `building:HQ` (or `bldg:HQ`) and/or `rack:R12`. The generated **Locations** page nests real draw.io containers: a **Building** box holds its **Rack** boxes, each rack holds its device cards, and devices with no rack tag sit directly inside their building. A rack without a building tag becomes a standalone container. The exported containers use parent-relative geometry, so moving a building or rack in draw.io moves its contents with it, and the SVG preview paints the same nesting. The page is omitted when no visible device carries a location tag, so sites that do not use the convention see no extra clutter.
 
 All shapes are native draw.io primitives, so files stay editable. Device artwork is optional and embedded into the file as data URIs (see below), so an exported `.drawio` remains self-contained. Wide client/device branches wrap into rows (1800 px by default), so a 40-client site stays a readable block instead of an 8,000 px strip.
 
-### Client keepalive pings (optional)
+### 💓 Client keepalive pings (optional)
 
 Proxmox LXC containers that are running but idle can slip out of the UniFi client list. If you want UniMapper to gently remind the controller they are alive, enable the optional keepalive worker:
 
@@ -290,7 +342,7 @@ CLIENT_PING_LIMIT=200      # maximum clients per cycle
 
 It is **off by default**. Each cycle reads the controller (read-only) and sends a single ICMP echo request to each wired IPv4 client the controller currently marks offline; online clients, Wi-Fi clients, loopback, link-local and non-IPv4 addresses are skipped, and duplicate IPs are pinged once. Ping results are logged and summarised in `/api/status` under `keepalive`; nothing is written back to the controller. The app uses the OS `ping` tool, which the Docker image installs (`iputils-ping`).
 
-## Device artwork (icon pack)
+## 🎨 Device artwork (icon pack)
 
 UniMapper does not bundle vendor logos or product renders. If you have artwork you are licensed to use, drop it into `ICONS_DIR` and UniMapper embeds it into both the `.drawio` export and the SVG preview. Nothing is uploaded; files are read from disk and encoded locally.
 
@@ -317,7 +369,7 @@ Files that are too large or unreadable are skipped with a warning in the log; th
 
 **Licensing:** the icon pack is entirely operator-supplied. UniMapper ships no Ubiquiti artwork and does not download any. Vendor product images are generally trademarks; make sure your pack comes from a source that permits your use (your own photography, an official partner/media kit, or artwork you created). The `ICONS_DIR` folder is mounted at `/data/icons` in Docker Compose and is never committed to git.
 
-## Security
+## 🛡️ Security
 
 UniMapper is designed as a **local-first** tool. It can read network inventory and, in `local` mode, holds a controller session.
 
@@ -339,7 +391,7 @@ UniMapper is designed as a **local-first** tool. It can read network inventory a
 
 Before exposing it beyond your machine: terminate HTTPS, keep `DATA_DIR` owner-only, complete first-run setup, and do not run in `demo` mode as a public service. See [SECURITY.md](SECURITY.md) for the threat model and reporting process.
 
-## Versioning
+## 🔢 Versioning
 
 UniMapper follows [Semantic Versioning](https://semver.org/) and [Keep a Changelog](https://keepachangelog.com/). The source of truth is `app/__init__.py`; it feeds the FastAPI metadata, `/api/health`, the UI badge and the draw.io `agent` attribute.
 
@@ -348,13 +400,13 @@ UniMapper follows [Semantic Versioning](https://semver.org/) and [Keep a Changel
 - Add a changelog entry before tagging; never rewrite a published tag.
 - CI runs the unit tests, `compileall`, a JavaScript syntax check and a Docker build on every push and pull request.
 
-## License
+## ⚖️ License
 
 UniMapper is released under the [Apache License 2.0](LICENSE), with attribution in [NOTICE](NOTICE).
 
 You may use, modify and redistribute it, including commercially, provided you keep the license and attribution notices. The license includes an express patent grant and does not grant rights to the project name or any vendor trademarks.
 
-## Project layout
+## 🗂️ Project layout
 
 ```
 app/
@@ -382,10 +434,12 @@ app/
   panels.py          shared panel geometry
   templates/         UI shell
   static/            CSS, theme bootstrap, embed handshake JS
+docs/
+  screenshots/       example screenshots used in this README
 tests/
 ```
 
-## API
+## 🧰 API
 
 | Endpoint | Purpose |
 |---|---|
@@ -432,7 +486,7 @@ Diagram query parameters: `controller`, `site`, `clients=all|wired|none`, `label
 
 `GET /api/diagram`, `GET /api/diagram.drawio`, saved versions, share downloads and the handover pack return a multi-page `mxfile`: **Topology**, then **VLANs**, one **VLAN n** page per busy VLAN (up to 12), **Wi-Fi**, **Locations** and **Clients** when that data exists. The SVG preview stays a single topology page.
 
-## Tests
+## 🧪 Tests
 
 ```powershell
 python -m unittest discover -s tests -v
@@ -440,7 +494,7 @@ python -m unittest discover -s tests -v
 
 The core pipeline (normalisation, graph/filters/focus, layout, XML and SVG) is dependency-free and covered by these tests, including extra diagram pages, client aggregation, drift diffing, redaction, share tokens, handover packs, branding and preflight assessment.
 
-## Known limitations / next steps
+## ⚠️ Known limitations / next steps
 
 - The legacy API is undocumented and can change between releases; keep the adapter isolated.
 - Controller clients are created lazily and the `controllers.json` file is read at startup; restart after editing it.
